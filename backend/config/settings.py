@@ -1,0 +1,127 @@
+"""
+Configuration management for the Health Summary System.
+Loads settings from environment variables with validation.
+"""
+
+import os
+from pathlib import Path
+from typing import List
+from pydantic import Field
+from pydantic_settings import BaseSettings
+from dotenv import load_dotenv
+
+# Get project root directory
+PROJECT_ROOT = Path(__file__).parent.parent.parent
+ENV_FILE = PROJECT_ROOT / ".env"
+
+# Load environment variables from .env file
+load_dotenv(ENV_FILE)
+
+
+class DatabaseSettings(BaseSettings):
+    """Database configuration settings."""
+    
+    host: str = Field(default="localhost", alias="DB_HOST")
+    port: int = Field(default=5432, alias="DB_PORT")
+    name: str = Field(default="vasana", alias="DB_NAME")
+    user: str = Field(default="postgres", alias="DB_USER")
+    password: str = Field(default="", alias="DB_PASSWORD")
+    db_schema: str = Field(default="public", alias="DB_SCHEMA")
+    
+    class Config:
+        env_file = str(ENV_FILE)
+        case_sensitive = False
+        extra = "ignore"  # Ignore extra env vars
+    
+    @property
+    def connection_string(self) -> str:
+        """Generate PostgreSQL connection string."""
+        return f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.name}"
+    
+    @property
+    def psycopg2_connection_params(self) -> dict:
+        """Generate psycopg2 connection parameters."""
+        return {
+            "host": self.host,
+            "port": self.port,
+            "dbname": self.name,
+            "user": self.user,
+            "password": self.password,
+        }
+
+
+class OpenAISettings(BaseSettings):
+    """OpenAI API configuration settings."""
+    
+    api_key: str = Field(default="", alias="OPENAI_API_KEY")
+    model_supervisor: str = Field(default="gpt-4.1", alias="OPENAI_MODEL_SUPERVISOR")
+    model_worker: str = Field(default="gpt-4.1", alias="OPENAI_MODEL_WORKER")
+    worker_max_concurrency: int = Field(default=6, alias="WORKER_MAX_CONCURRENCY")
+    temperature_supervisor: float = Field(default=0.0, alias="TEMPERATURE_SUPERVISOR")
+    temperature_worker: float = Field(default=0.0, alias="TEMPERATURE_WORKER")
+    
+    class Config:
+        env_file = str(ENV_FILE)
+        case_sensitive = False
+        extra = "ignore"  # Ignore extra env vars
+
+
+class ServerSettings(BaseSettings):
+    """Server configuration settings."""
+    
+    host: str = Field(default="0.0.0.0", alias="HOST")
+    port: int = Field(default=8001, alias="PORT")
+    debug: bool = Field(default=False, alias="DEBUG")
+    cors_origins: str = Field(
+        default="http://localhost:3000,http://localhost:8000",
+        alias="CORS_ORIGINS"
+    )
+    
+    class Config:
+        env_file = str(ENV_FILE)
+        case_sensitive = False
+        extra = "ignore"  # Ignore extra env vars
+    
+    @property
+    def cors_origins_list(self) -> List[str]:
+        """Parse CORS origins from comma-separated string."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+class Settings(BaseSettings):
+    """Main application settings."""
+    
+    database: DatabaseSettings = DatabaseSettings()
+    openai: OpenAISettings = OpenAISettings()
+    server: ServerSettings = ServerSettings()
+    
+    class Config:
+        env_file = str(ENV_FILE)
+        case_sensitive = False
+        extra = "ignore"  # Ignore extra env vars
+
+
+# Global settings instance
+settings = Settings()
+
+
+# Validate critical settings on import
+def validate_settings():
+    """Validate that critical settings are properly configured."""
+    errors = []
+    
+    if not settings.openai.api_key:
+        errors.append("OPENAI_API_KEY is not set")
+    
+    if not settings.database.password:
+        errors.append("DB_PASSWORD is not set")
+    
+    if errors:
+        print("⚠️  Configuration warnings:")
+        for error in errors:
+            print(f"  - {error}")
+        print("Some features may not work correctly.")
+
+
+# Run validation on import
+validate_settings()

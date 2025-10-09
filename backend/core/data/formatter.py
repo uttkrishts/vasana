@@ -1,0 +1,239 @@
+"""
+Data formatting utilities to prepare ingested data for agent processing.
+Converts raw database data into structured assessment items.
+"""
+
+import json
+import logging
+from typing import Dict, Any, List
+from datetime import datetime, date
+from decimal import Decimal
+from backend.core.data.cpet_matrix import build_cpet_matrix
+
+logger = logging.getLogger(__name__)
+
+
+def serialize_value(obj):
+    """Convert non-serializable objects to serializable format."""
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    elif isinstance(obj, Decimal):
+        return float(obj)
+    elif isinstance(obj, bytes):
+        return obj.decode('utf-8', errors='ignore')
+    elif hasattr(obj, '__dict__'):
+        return str(obj)
+    return obj
+
+
+def make_serializable(data):
+    """Recursively make data JSON serializable."""
+    if isinstance(data, dict):
+        return {k: make_serializable(v) for k, v in data.items()}
+    elif isinstance(data, list):
+        return [make_serializable(item) for item in data]
+    else:
+        return serialize_value(data)
+
+
+class AssessmentDataFormatter:
+    """Formatter for converting raw ticket data into assessment items."""
+    
+    @staticmethod
+    def format_vitals(vitals_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Format vitals data into a structured assessment item.
+        
+        Args:
+            vitals_data: Raw vitals data from database
+            
+        Returns:
+            Formatted assessment item
+        """
+        if not vitals_data:
+            return None
+        
+        return {
+            "assessment_type": "physical",
+            "assessment_name": "vitals",
+            "payload": make_serializable(vitals_data)
+        }
+    
+    @staticmethod
+    def format_xray(xray_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Format X-ray data into a structured assessment item.
+        
+        Args:
+            xray_data: Raw X-ray data from database
+            
+        Returns:
+            Formatted assessment item
+        """
+        if not xray_data:
+            return None
+        
+        # Format for radiologist expert
+        formatted_payload = {
+            "history": xray_data.get("history", ""),
+            "comparison": xray_data.get("comparison", ""),
+            "finding": xray_data.get("finding", ""),
+            "impression": xray_data.get("impression", ""),
+            "datetime": serialize_value(xray_data.get("datetime", ""))
+        }
+        
+        return {
+            "assessment_type": "physical",
+            "assessment_name": "chest_xray",
+            "payload": make_serializable(formatted_payload)
+        }
+    
+    @staticmethod
+    def format_ultrasound(ultrasound_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Format ultrasound data with descriptions into a structured assessment item.
+        
+        Args:
+            ultrasound_data: Raw ultrasound data with descriptions
+            
+        Returns:
+            Formatted assessment item
+        """
+        if not ultrasound_data:
+            return None
+        
+        # Combine ultrasound main data with descriptions
+        payload = {
+            "history": ultrasound_data.get("ultrasound", {}).get("history", ""),
+            "comparison": ultrasound_data.get("ultrasound", {}).get("comparison", ""),
+            "impression": ultrasound_data.get("ultrasound", {}).get("impression", ""),
+            "descriptions": make_serializable(ultrasound_data.get("descriptions", []))
+        }
+        
+        return {
+            "assessment_type": "physical",
+            "assessment_name": "ultrasound",
+            "payload": make_serializable(payload)
+        }
+    
+    @staticmethod
+    def format_cpet_summary(cpet_summary_data: Dict[str, Any], ticket_number: int) -> Dict[str, Any]:
+        """
+        Format CPET summary data with matrix into a structured assessment item.
+        
+        Args:
+            cpet_summary_data: Raw CPET summary data (INTERPRETATION, AEROBIC FITNESS, EKG SUMMARY)
+            ticket_number: Ticket number for fetching CPET matrix
+            
+        Returns:
+            Formatted assessment item
+        """
+        if not cpet_summary_data:
+            return None
+        
+        # Build CPET matrix
+        try:
+            cpet_matrix = build_cpet_matrix(ticket_number, format="json")
+        except Exception as e:
+            logger.warning(f"Could not build CPET matrix for ticket {ticket_number}: {e}")
+            cpet_matrix = []
+        
+        # Combine summary labels with matrix
+        payload = {
+            "summary": make_serializable(cpet_summary_data),
+            "matrix": make_serializable(cpet_matrix)
+        }
+        
+        return {
+            "assessment_type": "physical",
+            "assessment_name": "cpet",
+            "payload": make_serializable(payload)
+        }
+    
+    @staticmethod
+    def format_documents(documents_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Format lab documents into a structured assessment item.
+        
+        Args:
+            documents_data: Raw documents data from database
+            
+        Returns:
+            Formatted assessment item
+        """
+        if not documents_data:
+            return None
+        
+        return {
+            "assessment_type": "physical",
+            "assessment_name": "labs",
+            "payload": make_serializable(documents_data)
+        }
+    
+    @staticmethod
+    def format_all_data(raw_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        Format all ingested ticket data into assessment items.
+        
+        Args:
+            raw_data: Complete raw data from data ingestion pipeline
+            
+        Returns:
+            List of formatted assessment items ready for agent processing
+        """
+        logger.info(f"Formatting data for ticket {raw_data.get('ticket_number')}...")
+        
+        assessment_items = []
+        ticket_number = raw_data.get("ticket_number")
+        
+        # Format each data type
+        formatters = [
+            ("vitals", lambda: AssessmentDataFormatter.format_vitals(raw_data.get("vitals"))),
+            ("xray", lambda: AssessmentDataFormatter.format_xray(raw_data.get("xray"))),
+            ("ultrasound", lambda: AssessmentDataFormatter.format_ultrasound(raw_data.get("ultrasound"))),
+            ("cpet", lambda: AssessmentDataFormatter.format_cpet_summary(
+                raw_data.get("cpet_summary"), ticket_number
+            )),
+            ("documents", lambda: AssessmentDataFormatter.format_documents(raw_data.get("documents")))
+        ]
+        
+        for name, formatter_func in formatters:
+            try:
+                formatted = formatter_func()
+                if formatted:
+                    assessment_items.append(formatted)
+                    logger.info(f"  ✓ Formatted {name}")
+                else:
+                    logger.warning(f"  ⚠ No data for {name}")
+            except Exception as e:
+                logger.error(f"  ✗ Error formatting {name}: {e}")
+        
+        logger.info(f"✅ Formatted {len(assessment_items)} assessment items")
+        return assessment_items
+    
+    @staticmethod
+    def prepare_for_agent_input(assessment_items: List[Dict[str, Any]]) -> str:
+        """
+        Prepare formatted assessment items for agent input.
+        
+        Args:
+            assessment_items: List of formatted assessment items
+            
+        Returns:
+            JSON string suitable for agent input
+        """
+        return json.dumps(assessment_items, ensure_ascii=False, indent=2)
+
+
+# Convenience function
+def format_ticket_data(raw_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Format raw ticket data into assessment items.
+    
+    Args:
+        raw_data: Raw data from ingestion pipeline
+        
+    Returns:
+        List of formatted assessment items
+    """
+    return AssessmentDataFormatter.format_all_data(raw_data)
