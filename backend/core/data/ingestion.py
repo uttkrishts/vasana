@@ -69,48 +69,33 @@ class DataIngestionPipeline:
     
     def validate_ticket_exists(self, ticket_number: int) -> bool:
         """
-        Check if a ticket exists with all required data.
+        Check if a ticket exists in the database.
         
         Args:
             ticket_number: Ticket number to validate
             
         Returns:
-            True if ticket has all required data, False otherwise
+            True if ticket exists, False otherwise
         """
         logger.info(f"Validating ticket {ticket_number}...")
         
         s = self.schema
         sql = f"""
-            SELECT t.ticket_number
-            FROM {s}.tickets t
-            JOIN {s}.vitals v ON v.ticket_number = t.ticket_number
-            JOIN {s}.xray xr ON xr.ticket_number = t.ticket_number
-            JOIN {s}.ultrasound u ON u.ticket_number = t.ticket_number
-            JOIN {s}.peplan_description pp ON pp.ticket_number = t.ticket_number
-            JOIN {s}.documents d ON d.ticket_number = t.ticket_number 
-                AND d.document_name ILIKE '%%lab%%'
-            WHERE t.ticket_number = %s
-              AND EXISTS (
-                    SELECT 1 FROM {s}.ultrasound_description ud
-                    WHERE ud.ultrasound_id = u.id
-                  )
-              AND EXISTS (
-                    SELECT 1 FROM {s}.sum6000 s6
-                    WHERE s6.ticket_number = t.ticket_number 
-                    AND s6.label = ANY(%s)
-                  )
+            SELECT ticket_number
+            FROM {s}.tickets
+            WHERE ticket_number = %s
             LIMIT 1;
         """
         
         try:
             with self.get_connection() as conn:
-                df = self.fetch_dataframe(conn, sql, (ticket_number, list(REQUIRED_CPET_LABELS)))
+                df = self.fetch_dataframe(conn, sql, (ticket_number,))
                 exists = not df.empty
                 
             if exists:
-                logger.info(f"✅ Ticket {ticket_number} validated successfully")
+                logger.info(f"✅ Ticket {ticket_number} exists")
             else:
-                logger.warning(f"⚠️  Ticket {ticket_number} does not have all required data")
+                logger.warning(f"⚠️  Ticket {ticket_number} does not exist")
                 
             return exists
         except Exception as e:
@@ -260,12 +245,10 @@ class DataIngestionPipeline:
         """
         logger.info(f"🚀 Starting data ingestion for ticket {ticket_number}")
         
-        # Validate ticket first
+        # Validate ticket exists
         if not self.validate_ticket_exists(ticket_number):
             raise ValueError(
-                f"Ticket {ticket_number} does not exist or is missing required data. "
-                "Required: vitals, xray, ultrasound, ultrasound_description, peplan, "
-                "CPET summary (INTERPRETATION, AEROBIC FITNESS, EKG SUMMARY), and lab documents."
+                f"Ticket {ticket_number} does not exist in the database."
             )
         
         try:
@@ -280,13 +263,13 @@ class DataIngestionPipeline:
                     "ultrasound": self.fetch_ultrasound(conn, ticket_number),
                     "peplan": self.fetch_peplan(conn, ticket_number),
                     "cpet_summary": self.fetch_cpet_summary(conn, ticket_number),
-                    "documents": self.fetch_documents(conn, ticket_number),
+                    # "documents": self.fetch_documents(conn, ticket_number),
                 }
                 
             logger.info(f"✅ Data ingestion complete for ticket {ticket_number}")
             return data
             
-        except Exception as e:
+        except Exception:
             logger.exception(f"❌ Error during data ingestion for ticket {ticket_number}")
             raise
 

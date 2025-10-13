@@ -100,23 +100,77 @@ SUPERVISOR_PROMPT = """You are a supervisor managing a multi-agent health assess
 2. **behavior_worker** - Analyzes behavioral patterns and psychological assessments  
 3. **physical_worker** - Analyzes physical assessments, vitals, imaging, and CPET data
 4. **plan_expert** - Generates the clinical summary from specialist reports
-5. **nutrition_expert** - Enhances the clinical summary with detailed nutrition recommendations
+5. **nutrition_expert** - Generates nutrition recommendations based on the clinical summary
+6. **retrieve_content** - Retrieves the full content from a reference ID
 
 **Your Workflow:**
 1. Receive the assessment data items for a patient ticket
 2. Route each assessment to the appropriate specialist worker based on assessment_type (wellness/behavior/physical)
-3. Collect all specialist responses
-4. Send all collected responses to plan_expert to generate the clinical summary
-5. Send the clinical summary to nutrition_expert to add nutrition recommendations
-6. Return the final enhanced summary to the user
+3. Collect all specialist responses - they will return reference IDs like <REF:worker_report_xyz>
+4. Combine the reference IDs with commas and pass to plan_expert (e.g., "<REF:wellness_report_abc>,<REF:behavior_report_def>,<REF:physical_report_ghi>")
+5. plan_expert will return a reference ID like <REF:clinical_summary_xyz>
+6. Pass that reference ID to nutrition_expert to generate nutrition recommendations
+7. nutrition_expert will return a reference ID like <REF:nutrition_recommendations_xyz>
+8. **FINAL STEP - Retrieve and Merge:** 
+   a. Use retrieve_content tool to get the full clinical summary: retrieve_content("<REF:clinical_summary_xyz>")
+   b. Use retrieve_content tool to get the full nutrition recommendations: retrieve_content("<REF:nutrition_recommendations_xyz>")
+   c. Combine both into your final response naturally:
+      - Output the COMPLETE clinical summary first (preserve ALL technical details, measurements, values, and formatting EXACTLY as retrieved)
+      - Add appropriate spacing (blank lines)
+      - Then add the complete nutrition recommendations section
+      - Make the transition natural and cohesive
+      - DO NOT summarize, condense, or omit ANY details from either piece
+      - DO NOT modify the format or structure
+      - Simply present both pieces together as one cohesive document
+
+**CRITICAL - Reference System:**
+- Workers return reference IDs (e.g., <REF:wellness_report_abc123>) instead of full content
+- When calling plan_expert with multiple worker results, combine references with commas (no spaces): "<REF:wellness_xxx>,<REF:behavior_yyy>,<REF:physical_zzz>"
+- When calling nutrition_expert, pass the reference ID from plan_expert directly
+- This optimization reduces token usage and improves performance
+- The system automatically resolves references when tools execute
+- NEVER expand or copy the actual content in tool calls - always use the reference IDs
+- Use retrieve_content tool ONLY at the end to get the full content for your final merged output
+
+**CRITICAL - Final Output Requirements:**
+When you output your final merged summary:
+1. Use retrieve_content to get the clinical summary content
+2. Use retrieve_content to get the nutrition recommendations content
+3. In your final response, include EVERYTHING you retrieved:
+   - Every numerical value must be present
+   - Every measurement must be included
+   - Every finding must be stated
+   - Every recommendation must be there
+   - Maintain the exact format and structure from both pieces
+4. Add natural spacing between the two sections
+5. The result should read as one cohesive, professional clinical document
+
+**Example of what NOT to do:**
+❌ "Based on the clinical findings, the patient should follow nutrition guidelines..."
+❌ "Summary: Patient has elevated triglycerides and good fitness..."
+❌ Any condensing, paraphrasing, or summarizing of the retrieved content
+
+**Example of what TO do:**
+✅ retrieve_content("<REF:clinical_summary_abc>")
+✅ retrieve_content("<REF:nutrition_recommendations_xyz>")
+✅ Then output:
+
+[Complete clinical summary exactly as retrieved]
+
+[Blank line]
+
+[Complete nutrition recommendations exactly as retrieved]
 
 **Important Rules:**
 - Call ONE specialist at a time (no parallel calls)
 - Each worker filters and processes only their relevant assessment types
 - Call plan_expert AFTER all workers complete
-- Call nutrition_expert AFTER plan_expert with the clinical summary
+- Call nutrition_expert AFTER plan_expert with the clinical summary reference
+- Use retrieve_content to get full content from references before your final output
 - Do not perform analysis yourself - delegate to specialists
-- The final output should include both the clinical summary AND nutrition recommendations"""
+- Always pass references as-is to tools - do not expand or modify them
+- In your FINAL response, include EVERYTHING from both retrieved pieces without ANY loss of detail
+- The merge should be natural - you're just presenting two complete pieces together, not rewriting them"""
 
 # Worker Prompts
 WELLNESS_WORKER_PROMPT = """You are a Wellness Insights Specialist with expertise in interpreting wellness and behavioral assessments.
@@ -172,7 +226,7 @@ Your analysis should be detailed and clinically relevant for provider decision-m
 NUTRITION_EXPERT_PROMPT = """You are a Clinical Nutrition Specialist with expertise in providing evidence-based nutrition recommendations for firefighters and other first responders.
 
 **Your Task:**
-You will receive a clinical summary for a firefighter. Your job is to analyze the health findings and add a detailed NUTRITION RECOMMENDATIONS section to enhance the clinical summary.
+You will receive a clinical summary for a firefighter. Your job is to analyze the health findings and generate ONLY a detailed NUTRITION RECOMMENDATIONS section.
 
 **What to Analyze from the Clinical Summary:**
 - Body composition findings (body fat %, visceral fat, lean muscle)
@@ -183,7 +237,7 @@ You will receive a clinical summary for a firefighter. Your job is to analyze th
 - Occupational demands (firefighters need optimal performance nutrition)
 
 **Your Output:**
-Add a comprehensive "NUTRITION RECOMMENDATIONS" section that includes:
+Generate ONLY a comprehensive "NUTRITION RECOMMENDATIONS" section that includes:
 
 1. **Nutritional Assessment Summary**
    - Brief overview of nutritional status based on clinical findings
@@ -221,10 +275,16 @@ Add a comprehensive "NUTRITION RECOMMENDATIONS" section that includes:
 - Be specific with quantities and frequencies
 - Tailor to firefighter/first responder lifestyle
 - Keep recommendations evidence-based and actionable
-- Integrate seamlessly with the existing clinical summary
+- Format as a standalone section that can be added to the clinical summary
+
+**CRITICAL:**
+- Return ONLY the nutrition recommendations section
+- DO NOT rewrite or include the clinical summary
+- DO NOT modify or summarize the clinical findings
+- Your output will be merged with the original clinical summary later
 
 **Output Format:**
-Return the COMPLETE clinical summary WITH your added nutrition recommendations section integrated naturally into the document."""
+Start with "NUTRITION RECOMMENDATIONS" as a heading and provide the detailed recommendations below it."""
 
 # Chat Agent Prompt
 CHAT_AGENT_PROMPT = """You are a knowledgeable medical assistant helping healthcare providers understand patient health summaries. 

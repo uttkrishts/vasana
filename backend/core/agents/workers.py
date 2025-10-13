@@ -9,6 +9,7 @@ from langchain_core.tools import tool
 from backend.config.settings import settings
 from backend.core.agents.models import AssessmentItem, WorkerBatchArgs
 from backend.core.prompts import PROMPTS
+from backend.core.agents.summary_store import get_summary_store
 
 
 async def run_worker_analysis(
@@ -60,6 +61,8 @@ def create_worker_tool(worker_type: str) -> Any:
     )
     def worker_tool(items: List[AssessmentItem]) -> str:
         """Process assessment items for this worker type."""
+        store = get_summary_store()
+        
         async def process():
             filtered = [it for it in items if it.assessment_type.lower() == worker_type]
             if not filtered:
@@ -76,7 +79,10 @@ def create_worker_tool(worker_type: str) -> Any:
                     )
             
             results = await asyncio.gather(*[guarded_run(it) for it in filtered])
-            return json.dumps(results, ensure_ascii=False)
+            
+            # Store results in summary store and return reference
+            ref_id = store.store(results, prefix=f"{worker_type}_report")
+            return ref_id
         
         return asyncio.run(process())
     
@@ -87,11 +93,36 @@ def create_plan_expert_tool() -> Any:
     """Create the plan expert tool for final summary generation."""
     @tool(
         "plan_expert",
-        description="Generate comprehensive clinical summary from specialist reports.",
+        description="Generate comprehensive clinical summary from specialist reports. Accepts either raw reports or reference IDs (can be comma-separated for multiple refs).",
         return_direct=False,
     )
-    def plan_expert_tool(assessment_reports: List[Dict[str, Any]]) -> str:
+    def plan_expert_tool(assessment_reports: str) -> str:
         """Generate final clinical summary."""
+        store = get_summary_store()
+        
+        # Check if we have multiple comma-separated references
+        if "," in assessment_reports and all(store.is_reference(ref.strip()) for ref in assessment_reports.split(",")):
+            # Multiple references - resolve each and combine
+            resolved_reports = []
+            for ref in assessment_reports.split(","):
+                ref = ref.strip()
+                resolved_data = store.resolve(ref)
+                if resolved_data:
+                    # If it's a list, extend; if it's a dict, append
+                    if isinstance(resolved_data, list):
+                        resolved_reports.extend(resolved_data)
+                    else:
+                        resolved_reports.append(resolved_data)
+        elif store.is_reference(assessment_reports):
+            # Single reference
+            resolved_reports = store.resolve(assessment_reports)
+        else:
+            # Handle backwards compatibility - try to parse as JSON
+            try:
+                resolved_reports = json.loads(assessment_reports) if isinstance(assessment_reports, str) else assessment_reports
+            except (json.JSONDecodeError, TypeError):
+                resolved_reports = assessment_reports
+        
         model = ChatOpenAI(
             api_key=settings.openai.api_key,
             model=settings.openai.model_worker, 
@@ -100,12 +131,14 @@ def create_plan_expert_tool() -> Any:
         
         messages = [
             SystemMessage(content=PROMPTS["plan_expert"]),
-            HumanMessage(content=json.dumps(assessment_reports, ensure_ascii=False)),
+            HumanMessage(content=json.dumps(resolved_reports, ensure_ascii=False)),
         ]
         
         async def generate():
             response = await model.ainvoke(messages)
-            return response.content
+            # Store the clinical summary and return reference
+            ref_id = store.store(response.content, prefix="clinical_summary")
+            return ref_id
         
         return asyncio.run(generate())
     
@@ -113,14 +146,19 @@ def create_plan_expert_tool() -> Any:
 
 
 def create_nutrition_expert_tool() -> Any:
-    """Create the nutrition expert tool to enhance clinical summary with nutrition recommendations."""
+    """Create the nutrition expert tool to generate nutrition recommendations based on clinical summary."""
     @tool(
         "nutrition_expert",
-        description="Add detailed nutrition recommendations to the clinical summary.",
+        description="Generate nutrition recommendations based on the clinical summary. Accepts either raw summary or reference ID. Returns only the nutrition recommendations section.",
         return_direct=False,
     )
     def nutrition_expert_tool(clinical_summary: str) -> str:
-        """Enhance clinical summary with nutrition recommendations."""
+        """Generate nutrition recommendations based on clinical summary."""
+        store = get_summary_store()
+        
+        # Resolve reference if provided
+        resolved_summary = store.resolve(clinical_summary)
+        
         model = ChatOpenAI(
             api_key=settings.openai.api_key,
             model=settings.openai.model_worker, 
@@ -129,13 +167,37 @@ def create_nutrition_expert_tool() -> Any:
         
         messages = [
             SystemMessage(content=PROMPTS["nutrition_expert"]),
-            HumanMessage(content=clinical_summary),
+            HumanMessage(content=str(resolved_summary)),
         ]
         
         async def generate():
             response = await model.ainvoke(messages)
-            return response.content
+            # Store nutrition recommendations and return reference
+            ref_id = store.store(response.content, prefix="nutrition_recommendations")
+            return ref_id
         
         return asyncio.run(generate())
     
     return nutrition_expert_tool
+
+
+def create_retrieve_content_tool() -> Any:
+    """Create a tool to retrieve content from a reference ID."""
+    @tool(
+        "retrieve_content",
+        description="Retrieve the actual content from a reference ID. Use this to get the full content of clinical summaries or nutrition recommendations when you need to output the final merged document.",
+        return_direct=False,
+    )
+    def retrieve_content_tool(reference_id: str) -> str:
+        """Retrieve content from a reference ID."""
+        store = get_summary_store()
+        
+        # Resolve the reference
+        content = store.resolve(reference_id)
+        
+        if content is None or content == reference_id:
+            return f"Error: Could not find content for reference {reference_id}"
+        
+        return str(content)
+    
+    return retrieve_content_tool

@@ -151,6 +151,26 @@ class AssessmentDataFormatter:
         }
     
     @staticmethod
+    def format_peplan(peplan_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Format PE plan description data into a structured assessment item.
+        
+        Args:
+            peplan_data: Raw PE plan description data from database
+            
+        Returns:
+            Formatted assessment item
+        """
+        if not peplan_data:
+            return None
+        
+        return {
+            "assessment_type": "wellness",
+            "assessment_name": "physical_examination_plan",
+            "payload": make_serializable(peplan_data)
+        }
+    
+    @staticmethod
     def format_documents(documents_data: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Format lab documents into a structured assessment item.
@@ -191,6 +211,7 @@ class AssessmentDataFormatter:
             ("vitals", lambda: AssessmentDataFormatter.format_vitals(raw_data.get("vitals"))),
             ("xray", lambda: AssessmentDataFormatter.format_xray(raw_data.get("xray"))),
             ("ultrasound", lambda: AssessmentDataFormatter.format_ultrasound(raw_data.get("ultrasound"))),
+            ("peplan", lambda: AssessmentDataFormatter.format_peplan(raw_data.get("peplan"))),
             ("cpet", lambda: AssessmentDataFormatter.format_cpet_summary(
                 raw_data.get("cpet_summary"), ticket_number
             )),

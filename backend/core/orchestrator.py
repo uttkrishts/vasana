@@ -5,6 +5,7 @@ from typing import Dict, Any, AsyncGenerator
 import json
 from backend.core.data import fetch_ticket_data, format_ticket_data
 from backend.core.agents import build_supervisor
+from backend.core.agents.summary_store import reset_summary_store, get_summary_store
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,10 @@ class HealthSummaryOrchestrator:
             Generated clinical summary
         """
         logger.info(f"🚀 Starting summary generation for ticket {ticket_number}")
+        
+        # Clear summary store for new request
+        reset_summary_store()
+        logger.info("Summary store cleared for new request")
         
         # Step 1: Fetch all data
         logger.info("Step 1: Fetching ticket data...")
@@ -85,7 +90,7 @@ class HealthSummaryOrchestrator:
             
             # Check tools responses
             elif "tools" in chunk:
-                logger.debug(f"Tools chunk - skipping")
+                logger.debug("Tools chunk - skipping")
             
             # Check for end node
             elif "__end__" in chunk:
@@ -94,6 +99,11 @@ class HealthSummaryOrchestrator:
         logger.info(f"Processed {chunk_count} chunks. Final result length: {len(final_result)}")
         if not final_result:
             logger.warning("⚠️  No content extracted from agent responses!")
+        
+        # Log summary store statistics
+        store = get_summary_store()
+        logger.info(f"📊 Summary store used {store.size()} references during processing")
+        
         logger.info(f"✅ Summary generation complete for ticket {ticket_number}")
         return final_result
     
@@ -108,6 +118,10 @@ class HealthSummaryOrchestrator:
             Status updates and final summary
         """
         logger.info(f"🚀 Starting streaming summary generation for ticket {ticket_number}")
+        
+        # Clear summary store for new request
+        reset_summary_store()
+        logger.info("Summary store cleared for new streaming request")
         
         try:
             # Fetch data
