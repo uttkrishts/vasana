@@ -9,7 +9,9 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import create_react_agent
 from backend.config.settings import settings
 from backend.core.data import fetch_ticket_data, format_ticket_data
+from backend.core.data.formatter import make_serializable
 from backend.core.prompts import PROMPTS
+from backend.core.agents.summary_store import get_summary_store
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +33,7 @@ def get_vitals_data(ticket_number: int) -> str:
         raw_data = fetch_ticket_data(ticket_number)
         vitals = raw_data.get("vitals")
         if vitals:
-            return json.dumps(vitals, ensure_ascii=False, indent=2)
+            return json.dumps(make_serializable(vitals), ensure_ascii=False, indent=2)
         return "No vitals data found for this ticket."
     except Exception as e:
         logger.error(f"Error fetching vitals: {e}")
@@ -41,23 +43,39 @@ def get_vitals_data(ticket_number: int) -> str:
 @tool
 def get_lab_results(ticket_number: int) -> str:
     """
-    Retrieve detailed laboratory results for a ticket.
-    Use this when user asks about specific lab values, blood work, metabolic panel, etc.
+    Retrieve analyzed laboratory report summaries from the summary store.
+    Use this when user asks about specific lab values, blood work, metabolic panel, lab reports, etc.
+    
+    Note: This retrieves the physician-analyzed lab report summaries that were generated during 
+    the clinical summary creation process.
     
     Args:
         ticket_number: The patient ticket number
         
     Returns:
-        JSON string with lab documents data
+        Analyzed lab report summaries from physician review
     """
     try:
-        raw_data = fetch_ticket_data(ticket_number)
-        documents = raw_data.get("documents", [])
-        if documents:
-            return json.dumps(documents, ensure_ascii=False, indent=2)
-        return "No lab results found for this ticket."
+        store = get_summary_store()
+        
+        # Look for labs_report references in the store
+        # The supervisor stores this during summary generation
+        all_refs = store.list_references(prefix="labs_report")
+        
+        if not all_refs:
+            return "No lab report analyses found. Lab reports may not have been processed yet."
+        
+        # Get the most recent labs analysis
+        # Assuming the last one is the most recent for this session
+        latest_ref = all_refs[-1]
+        analyzed_labs = store.resolve(latest_ref)
+        
+        if analyzed_labs:
+            return json.dumps(make_serializable(analyzed_labs), ensure_ascii=False, indent=2)
+        
+        return "Lab report reference found but content could not be retrieved."
     except Exception as e:
-        logger.error(f"Error fetching labs: {e}")
+        logger.error(f"Error retrieving lab analysis from store: {e}")
         return f"Error retrieving lab results: {str(e)}"
 
 
@@ -77,7 +95,7 @@ def get_cpet_data(ticket_number: int) -> str:
         raw_data = fetch_ticket_data(ticket_number)
         cpet = raw_data.get("cpet_summary")
         if cpet:
-            return json.dumps(cpet, ensure_ascii=False, indent=2)
+            return json.dumps(make_serializable(cpet), ensure_ascii=False, indent=2)
         return "No CPET data found for this ticket."
     except Exception as e:
         logger.error(f"Error fetching CPET: {e}")
@@ -102,7 +120,7 @@ def get_imaging_data(ticket_number: int) -> str:
             "xray": raw_data.get("xray"),
             "ultrasound": raw_data.get("ultrasound")
         }
-        return json.dumps(imaging, ensure_ascii=False, indent=2)
+        return json.dumps(make_serializable(imaging), ensure_ascii=False, indent=2)
     except Exception as e:
         logger.error(f"Error fetching imaging: {e}")
         return f"Error retrieving imaging data: {str(e)}"
@@ -123,7 +141,7 @@ def get_all_assessment_data(ticket_number: int) -> str:
     try:
         raw_data = fetch_ticket_data(ticket_number)
         assessment_items = format_ticket_data(raw_data)
-        return json.dumps(assessment_items, ensure_ascii=False, indent=2)
+        return json.dumps(make_serializable(assessment_items), ensure_ascii=False, indent=2)
     except Exception as e:
         logger.error(f"Error fetching all data: {e}")
         return f"Error retrieving assessment data: {str(e)}"

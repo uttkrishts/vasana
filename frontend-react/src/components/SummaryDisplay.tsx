@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { FileText, Copy, Download, CheckCircle2 } from 'lucide-react'
+import { FileText, Copy, Download, CheckCircle2, FileDown } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import { Button } from './ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/Card'
+import { api } from '../api/client'
 
 interface SummaryDisplayProps {
   summary: string
@@ -13,6 +14,8 @@ interface SummaryDisplayProps {
 
 export default function SummaryDisplay({ summary, ticketNumber }: SummaryDisplayProps) {
   const [copied, setCopied] = useState(false)
+  const [downloadingLab, setDownloadingLab] = useState(false)
+  const [labError, setLabError] = useState<string | null>(null)
 
   const handleCopy = async () => {
     try {
@@ -36,6 +39,20 @@ export default function SummaryDisplay({ summary, ticketNumber }: SummaryDisplay
     URL.revokeObjectURL(url)
   }
 
+  const handleDownloadLabReport = async () => {
+    setDownloadingLab(true)
+    setLabError(null)
+    try {
+      await api.downloadLabReport(ticketNumber)
+    } catch (error) {
+      console.error('Failed to download lab report:', error)
+      setLabError(error instanceof Error ? error.message : 'Failed to download lab report')
+      setTimeout(() => setLabError(null), 5000)
+    } finally {
+      setDownloadingLab(false)
+    }
+  }
+
   return (
     <Card className="shadow-lg">
       <CardHeader>
@@ -45,6 +62,16 @@ export default function SummaryDisplay({ summary, ticketNumber }: SummaryDisplay
             Clinical Summary - Ticket #{ticketNumber}
           </CardTitle>
           <div className="flex gap-2">
+            <Button 
+              onClick={handleDownloadLabReport}
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              disabled={downloadingLab}
+            >
+              <FileDown className="w-4 h-4" />
+              {downloadingLab ? 'Downloading...' : 'Lab Report'}
+            </Button>
             <Button 
               onClick={handleCopy}
               variant="outline"
@@ -74,6 +101,11 @@ export default function SummaryDisplay({ summary, ticketNumber }: SummaryDisplay
             </Button>
           </div>
         </div>
+        {labError && (
+          <div className="mt-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+            {labError}
+          </div>
+        )}
       </CardHeader>
       <CardContent>
         <div className="bg-gray-50 rounded-lg p-6 max-h-[600px] overflow-y-auto prose prose-sm max-w-none">

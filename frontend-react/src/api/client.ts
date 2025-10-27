@@ -69,4 +69,35 @@ export const api = {
     
     return response.json()
   },
+// TODO Remove this api from BE as well as FE
+  async downloadLabReport(ticketNumber: number): Promise<void> {
+    const response = await fetch(`${API_BASE}/tickets/${ticketNumber}/lab-report`)
+    
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to download lab report' }))
+      throw new Error(error.detail || 'Failed to download lab report')
+    }
+    
+    // Get filename from Content-Disposition header or use default
+    const contentDisposition = response.headers.get('Content-Disposition')
+    let filename = `lab_report_${ticketNumber}.pdf`
+    
+    if (contentDisposition) {
+      const filenameMatch = contentDisposition.match(/filename="?(.+)"?/i)
+      if (filenameMatch) {
+        filename = filenameMatch[1]
+      }
+    }
+    
+    // Download the file
+    const blob = await response.blob()
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    window.URL.revokeObjectURL(url)
+  },
 }

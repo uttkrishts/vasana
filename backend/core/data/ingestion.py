@@ -9,6 +9,8 @@ import pandas as pd
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from backend.config.settings import settings
+from backend.core.services.s3_service import S3Service
+from backend.core.agents.summary_store import get_summary_store
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,7 @@ class DataIngestionPipeline:
         """
         self.schema = schema or settings.database.db_schema
         self.conn_params = settings.database.psycopg2_connection_params
+        self.s3_service = S3Service()
     
     def get_connection(self):
         """Get a database connection."""
@@ -209,14 +212,19 @@ class DataIngestionPipeline:
         return None
     
     def fetch_documents(self, conn, ticket_number: int) -> Optional[List[Dict[str, Any]]]:
-        """Fetch lab documents for a ticket."""
+        """
+        Fetch lab documents for a ticket and their content from S3.
+        Limited to maximum 2 PDFs for OpenAI processing.
+        
+        Returns a list of documents with metadata and PDF content stored in summary_store.
+        """
         s = self.schema
         sql = f"""
             SELECT *
             FROM {s}.documents
             WHERE ticket_number = %s
               AND document_name ILIKE '%%lab%%'
-            ORDER BY 1
+            ORDER BY created_at DESC LIMIT 2
         """
         
         logger.info(f"[documents] Fetching data for ticket {ticket_number}...")
@@ -224,11 +232,46 @@ class DataIngestionPipeline:
         
         if results:
             logger.info(f"[documents] Found {len(results)} row(s)")
-            return results
+            processed_docs = []
+            
+            store = get_summary_store()
+            
+            for doc in results:
+                # Construct the S3 path with prefix
+                s3_path = None
+                if 'path' in doc and doc['path']:
+                    s3_path = f"vasana-frontline-share/{doc['path'].lstrip('/')}"
+                
+                if s3_path:
+                    try:
+                        # Fetch PDF content from S3
+                        pdf_content = self.s3_service.get_file_from_url(s3_path)
+                        if pdf_content:
+                            # Store the raw PDF content
+                            content_ref = store.store(pdf_content, prefix=f"pdf_{doc.get('document_name', 'doc')}")
+                            
+                            # Create document metadata for supervisor
+                            doc['content_ref'] = content_ref
+                            doc['content_type'] = 'application/pdf'
+                            doc['status'] = 'pending_analysis'
+                            logger.info(f"[documents] Successfully stored PDF content with ref: {content_ref}")
+                        else:
+                            logger.warning(f"[documents] Could not fetch PDF content for {s3_path}")
+                            doc['status'] = 'no_content'
+                    except Exception as e:
+                        logger.error(f"[documents] Error fetching PDF from S3: {str(e)}")
+                        doc['error'] = f"Failed to fetch PDF: {str(e)}"
+                        doc['status'] = 'error'
+                
+                # Update the path in the document metadata
+                doc['path'] = s3_path
+                processed_docs.append({"content_ref":content_ref, "content_type":'application/pdf', "file_name":doc["document_name"]})
+            
+            return processed_docs
         
         logger.warning(f"[documents] No data found for ticket {ticket_number}")
         return None
-    
+        
     def ingest_ticket_data(self, ticket_number: int) -> Dict[str, Any]:
         """
         Ingest all data for a given ticket number.
@@ -255,7 +298,10 @@ class DataIngestionPipeline:
             with self.get_connection() as conn:
                 conn.set_session(readonly=True, autocommit=True)
                 
-                # Fetch all data
+                # Fetch all data including lab report documents
+                # Note: Document PDF processing is now handled by the lab_report_worker agent
+                documents = self.fetch_documents(conn, ticket_number)
+                
                 data = {
                     "ticket_number": ticket_number,
                     "vitals": self.fetch_vitals(conn, ticket_number),
@@ -263,7 +309,7 @@ class DataIngestionPipeline:
                     "ultrasound": self.fetch_ultrasound(conn, ticket_number),
                     "peplan": self.fetch_peplan(conn, ticket_number),
                     "cpet_summary": self.fetch_cpet_summary(conn, ticket_number),
-                    # "documents": self.fetch_documents(conn, ticket_number),
+                    "lab_reports": documents,  # Lab reports with PDF content for agent processing
                 }
                 
             logger.info(f"✅ Data ingestion complete for ticket {ticket_number}")

@@ -3,7 +3,6 @@ Configuration management for the Health Summary System.
 Loads settings from environment variables with validation.
 """
 
-import os
 from pathlib import Path
 from typing import List
 from pydantic import Field
@@ -88,12 +87,27 @@ class ServerSettings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 
+class AWSSettings(BaseSettings):
+    """AWS S3 configuration settings."""
+    
+    access_key_id: str = Field(default="", alias="AWS_ACCESS_KEY_ID")
+    secret_access_key: str = Field(default="", alias="AWS_SECRET_ACCESS_KEY")
+    region: str = Field(default="us-east-1", alias="AWS_REGION")
+    s3_bucket_name: str = Field(default="vasana-frontline-share", alias="S3_BUCKET_NAME")
+    
+    class Config:
+        env_file = str(ENV_FILE)
+        case_sensitive = False
+        extra = "ignore"  # Ignore extra env vars
+
+
 class Settings(BaseSettings):
     """Main application settings."""
     
     database: DatabaseSettings = DatabaseSettings()
     openai: OpenAISettings = OpenAISettings()
     server: ServerSettings = ServerSettings()
+    aws: AWSSettings = AWSSettings()
     
     class Config:
         env_file = str(ENV_FILE)

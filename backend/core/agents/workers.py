@@ -2,14 +2,19 @@
 
 import json
 import asyncio
+import io
+import logging
 from typing import Any, Dict, List
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.tools import tool
+from openai import OpenAI
 from backend.config.settings import settings
 from backend.core.agents.models import AssessmentItem, WorkerBatchArgs
 from backend.core.prompts import PROMPTS
 from backend.core.agents.summary_store import get_summary_store
+
+logger = logging.getLogger(__name__)
 
 
 async def run_worker_analysis(
@@ -87,6 +92,168 @@ def create_worker_tool(worker_type: str) -> Any:
         return asyncio.run(process())
     
     return worker_tool
+
+
+def create_lab_report_worker() -> Any:
+    """Create a lab report analysis worker that uses OpenAI file upload."""
+    openai_client = OpenAI(api_key=settings.openai.api_key)
+    
+    @tool(
+        "labs_worker",
+        description="Assign lab report assessments to lab specialist.",
+        args_schema=WorkerBatchArgs,
+        return_direct=False,
+    )
+    def lab_report_tool(items: List[AssessmentItem]) -> str:
+        """Process lab report assessment items and return physician analysis."""
+        store = get_summary_store()
+        
+        # Filter for lab assessments only
+        filtered = [it for it in items if it.assessment_type.lower() == "labs"]
+        if not filtered:
+            return json.dumps([])
+        
+        results = []
+        
+        for item in filtered:
+            try:
+                # Get lab documents from payload
+                lab_documents = item.payload if isinstance(item.payload, list) else []
+                
+                for doc in lab_documents:
+                    try:
+                        # Get PDF content from content_ref
+                        content_ref = doc.get('content_ref')
+                        if not content_ref:
+                            logger.warning(f"No content_ref for document: {doc.get('file_name')}")
+                            continue
+                        
+                        pdf_content = store.resolve(content_ref)
+                        if not pdf_content or not isinstance(pdf_content, bytes):
+                            logger.warning(f"Could not resolve PDF content for ref: {content_ref}")
+                            continue
+                        
+                        # Upload PDF to OpenAI for analysis
+                        filename = doc.get('file_name', 'lab_report.pdf')
+                        logger.info(f"Uploading lab report to OpenAI: {filename}")
+                        
+                        pdf_file = io.BytesIO(pdf_content)
+                        pdf_file.name = filename
+                        
+                        # Upload file for assistants
+                        file_response = openai_client.files.create(
+                            file=pdf_file,
+                            purpose='assistants'
+                        )
+                        file_id = file_response.id
+                        logger.info(f"Uploaded to OpenAI with file ID: {file_id}")
+                        
+                        # Use Assistants API v2 (current approach)
+                        try:
+                            # Create assistant with file_search tool
+                            assistant = openai_client.beta.assistants.create(
+                                name="Lab Report Physician Reviewer",
+                                instructions=PROMPTS["lab_report_worker"],
+                                model="gpt-4.1",
+                                tools=[{"type": "file_search"}],
+                                temperature=settings.openai.temperature_worker
+                            )
+                            
+                            # Create thread
+                            thread = openai_client.beta.threads.create()
+                            
+                            # Add message with file attachment
+                            openai_client.beta.threads.messages.create(
+                                thread_id=thread.id,
+                                role="user",
+                                content=f"Please review the laboratory report in file {filename} and provide your clinical interpretation as the attending physician.",
+                                attachments=[
+                                    {
+                                        "file_id": file_id,
+                                        "tools": [{"type": "file_search"}]
+                                    }
+                                ]
+                            )
+                            
+                            # Run and wait for completion
+                            run = openai_client.beta.threads.runs.create_and_poll(
+                                thread_id=thread.id,
+                                assistant_id=assistant.id
+                            )
+                            
+                            # Check run status
+                            if run.status != 'completed':
+                                raise Exception(f"Run failed with status: {run.status}")
+                            
+                            # Get messages
+                            messages = openai_client.beta.threads.messages.list(
+                                thread_id=thread.id,
+                                order="desc",
+                                limit=1
+                            )
+                            
+                            # Extract analysis from response
+                            print(messages.data)
+                            analysis_text = ""
+                            for message in messages.data:
+                                if message.role == "assistant":
+                                    for content_block in message.content:
+                                        if hasattr(content_block, 'text'):
+                                            analysis_text += content_block.text.value
+                                    break
+                            
+                            results.append({
+                                "assessment_type": "labs",
+                                "assessment_name": filename,
+                                "output": analysis_text,
+                                "file_id": file_id,
+                                "assistant_id": assistant.id,
+                                "thread_id": thread.id,
+                            })
+                            
+                            logger.info(f"Successfully analyzed lab report: {filename}")
+                            
+                            # Cleanup (optional - assistants can be reused or deleted)
+                            try:
+                                openai_client.beta.assistants.delete(assistant.id)
+                            except Exception:
+                                pass  # Ignore cleanup errors
+                            
+                        except Exception as analysis_error:
+                            logger.error(f"Error during analysis: {str(analysis_error)}")
+                            results.append({
+                                "assessment_type": "labs",
+                                "assessment_name": filename,
+                                "output": f"Error analyzing lab report: {str(analysis_error)}",
+                                "error": str(analysis_error)
+                            })
+                            
+                    except Exception as doc_error:
+                        logger.error(f"Error processing lab document {doc.get('file_name')}: {str(doc_error)}")
+                        results.append({
+                            "assessment_type": "labs",
+                            "assessment_name": doc.get('file_name', 'unknown'),
+                            "output": f"Error analyzing lab report: {str(doc_error)}",
+                            "error": str(doc_error)
+                        })
+                        
+            except Exception as e:
+                logger.error(f"Error processing lab assessment {item.assessment_name}: {str(e)}")
+                results.append({
+                    "assessment_type": "labs",
+                    "assessment_name": item.assessment_name,
+                    "output": f"Error processing lab assessment: {str(e)}",
+                    "error": str(e)
+                })
+        
+        # Store results in summary store and return reference
+        if results:
+            ref_id = store.store(results, prefix="labs_report")
+            return ref_id
+        
+        return json.dumps([])
+    
+    return lab_report_tool
 
 
 def create_plan_expert_tool() -> Any:

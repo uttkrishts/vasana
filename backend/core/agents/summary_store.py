@@ -92,6 +92,22 @@ class SummaryStore:
         """Get the number of stored items."""
         with self._lock:
             return len(self._store)
+    
+    def list_references(self, prefix: Optional[str] = None) -> list[str]:
+        """
+        List all reference IDs, optionally filtered by prefix.
+        
+        Args:
+            prefix: Optional prefix to filter references (e.g., "labs_report")
+            
+        Returns:
+            List of reference IDs
+        """
+        with self._lock:
+            if prefix:
+                return [ref_id for ref_id in self._store.keys() 
+                       if ref_id.startswith(f"<REF:{prefix}_")]
+            return list(self._store.keys())
 
 
 # Global singleton instance

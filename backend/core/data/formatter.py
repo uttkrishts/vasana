@@ -185,8 +185,8 @@ class AssessmentDataFormatter:
             return None
         
         return {
-            "assessment_type": "physical",
-            "assessment_name": "labs",
+            "assessment_type": "labs",
+            "assessment_name": "Lab Reports",
             "payload": make_serializable(documents_data)
         }
     
@@ -215,7 +215,7 @@ class AssessmentDataFormatter:
             ("cpet", lambda: AssessmentDataFormatter.format_cpet_summary(
                 raw_data.get("cpet_summary"), ticket_number
             )),
-            ("documents", lambda: AssessmentDataFormatter.format_documents(raw_data.get("documents")))
+            ("documents", lambda: AssessmentDataFormatter.format_documents(raw_data.get("lab_reports")))
         ]
         
         for name, formatter_func in formatters:

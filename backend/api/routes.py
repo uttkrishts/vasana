@@ -3,10 +3,12 @@
 import logging
 from typing import Dict, Any, List
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel, Field
 from backend.core.orchestrator import get_orchestrator
 from backend.core.chat import get_chat_agent
+from backend.core.services import get_s3_service
+from backend.core.data import fetch_ticket_data
 
 logger = logging.getLogger(__name__)
 
@@ -172,3 +174,90 @@ async def validate_ticket(ticket_number: int):
     except Exception as e:
         logger.exception(f"Error validating ticket {ticket_number}")
         raise HTTPException(status_code=500, detail=str(e))
+
+# TODO Remove this api from BE as well as FE
+@router.get("/tickets/{ticket_number}/lab-report")
+async def download_lab_report(ticket_number: int):
+    """
+    Download the first lab report for a ticket from S3.
+    
+    Args:
+        ticket_number: Ticket number to fetch lab report for
+        
+    Returns:
+        Lab report file as binary response
+    """
+    try:
+        logger.info(f"Fetching lab report for ticket {ticket_number}")
+        
+        # Fetch ticket data to get documents
+        raw_data = fetch_ticket_data(ticket_number)
+        documents = raw_data.get("documents", [])
+        
+        if not documents:
+            logger.warning(f"No lab documents found for ticket {ticket_number}")
+            raise HTTPException(
+                status_code=404, 
+                detail=f"No lab reports found for ticket {ticket_number}"
+            )
+        
+        # Get the first lab document
+        lab_doc = documents[0]
+        logger.info(f"Found lab document: {lab_doc.get('document_name')}")
+        
+        # Extract S3 URL from document
+        # Check multiple possible field names: path, url, s3_url, file_url, document_url
+        s3_url = (lab_doc.get('path') or 
+                  lab_doc.get('url') or 
+                  lab_doc.get('s3_url') or 
+                  lab_doc.get('file_url') or 
+                  lab_doc.get('document_url'))
+        
+        if not s3_url:
+            logger.error(f"No S3 URL/path found in document: {lab_doc}")
+            raise HTTPException(
+                status_code=404,
+                detail="S3 URL/path not found in document metadata"
+            )
+        
+        logger.info(f"Retrieving file from S3: {s3_url}")
+        
+        # Get S3 service and download file
+        s3_service = get_s3_service()
+        file_content = s3_service.get_file_from_url(s3_url)
+        
+        if not file_content:
+            logger.error(f"Failed to retrieve file from S3: {s3_url}")
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to retrieve file from S3"
+            )
+        
+        # Determine content type and filename
+        document_name = lab_doc.get('document_name', 'lab_report')
+        
+        # Get file metadata to determine content type
+        metadata = s3_service.get_file_metadata(s3_url)
+        content_type = metadata.get('content_type', 'application/pdf') if metadata else 'application/pdf'
+        
+        # Clean filename for download
+        filename = f"{document_name}.pdf" if not document_name.endswith('.pdf') else document_name
+        
+        logger.info(f"Successfully retrieved lab report: {filename} ({len(file_content)} bytes)")
+        
+        return Response(
+            content=file_content,
+            media_type=content_type,
+            headers={
+                'Content-Disposition': f'attachment; filename="{filename}"'
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except ValueError as e:
+        logger.error(f"Validation error: {e}")
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.exception(f"Error downloading lab report for ticket {ticket_number}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
