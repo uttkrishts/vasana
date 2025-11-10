@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { CheckCircle2, XCircle, Loader2, Search } from 'lucide-react'
+import { CheckCircle2, XCircle, Loader2, Search, AlertCircle } from 'lucide-react'
 import { Button } from './ui/Button'
 import { Input } from './ui/Input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card'
 import { api } from '../api/client'
+import SummaryProgressTracker from './SummaryProgressTracker'
 
 interface TicketInputProps {
   onSummaryGenerated: (ticketNumber: number, summary: string) => void
@@ -44,24 +45,25 @@ export default function TicketInput({ onSummaryGenerated, isLoading, setIsLoadin
     }
   }
 
-  const handleGenerate = async () => {
+  const handleGenerate = () => {
     if (!ticketNumber) {
       setValidationMessage({ type: 'error', text: 'Please enter a ticket number' })
       return
     }
 
     setIsLoading(true)
-    setValidationMessage({ type: 'info', text: 'Generating summary... This may take 1-2 minutes.' })
+    setValidationMessage(null)
+  }
 
-    try {
-      const result = await api.generateSummary(parseInt(ticketNumber))
-      onSummaryGenerated(result.ticket_number, result.summary)
-      setValidationMessage({ type: 'success', text: '✓ Summary generated successfully!' })
-    } catch (error) {
-      setValidationMessage({ type: 'error', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` })
-    } finally {
-      setIsLoading(false)
-    }
+  const handleProgressComplete = (summary: string) => {
+    onSummaryGenerated(parseInt(ticketNumber), summary)
+    setIsLoading(false)
+    setValidationMessage({ type: 'success', text: '✓ Summary generated successfully!' })
+  }
+
+  const handleProgressError = (error: string) => {
+    setIsLoading(false)
+    setValidationMessage({ type: 'error', text: error })
   }
 
   return (
@@ -122,8 +124,8 @@ export default function TicketInput({ onSummaryGenerated, isLoading, setIsLoadin
           </Button>
         </div>
 
-        {validationMessage && (
-          <div className={`p-4 rounded-lg flex items-start gap-3 ${
+        {validationMessage && !isLoading && (
+          <div className={`p-4 rounded-lg flex items-start gap-3 animate-slide-up ${
             validationMessage.type === 'success' ? 'bg-green-50 text-green-900 border border-green-200' :
             validationMessage.type === 'error' ? 'bg-red-50 text-red-900 border border-red-200' :
             'bg-blue-50 text-blue-900 border border-blue-200'
@@ -133,9 +135,20 @@ export default function TicketInput({ onSummaryGenerated, isLoading, setIsLoadin
             ) : validationMessage.type === 'error' ? (
               <XCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
             ) : (
-              <Loader2 className="w-5 h-5 mt-0.5 flex-shrink-0 animate-spin" />
+              <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
             )}
             <p className="text-sm font-medium">{validationMessage.text}</p>
+          </div>
+        )}
+
+        {/* Immersive Progress Tracker */}
+        {isLoading && (
+          <div className="animate-slide-up">
+            <SummaryProgressTracker
+              ticketNumber={parseInt(ticketNumber)}
+              onComplete={handleProgressComplete}
+              onError={handleProgressError}
+            />
           </div>
         )}
       </CardContent>

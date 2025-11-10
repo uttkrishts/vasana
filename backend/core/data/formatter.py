@@ -53,6 +53,15 @@ class AssessmentDataFormatter:
         if not vitals_data:
             return None
         
+        # Check if there's ANY meaningful data (at least one non-None, non-empty value in the dict)
+        has_content = any(
+            value is not None and value != '' and value != {}
+            for value in vitals_data.values()
+        )
+        
+        if not has_content:
+            return None
+        
         return {
             "assessment_type": "physical",
             "assessment_name": "vitals",
@@ -71,6 +80,16 @@ class AssessmentDataFormatter:
             Formatted assessment item
         """
         if not xray_data:
+            return None
+        
+        # Check if there's any meaningful content
+        has_content = any([
+            xray_data.get("history", "").strip(),
+            xray_data.get("finding", "").strip(),
+            xray_data.get("impression", "").strip()
+        ])
+        
+        if not has_content:
             return None
         
         # Format for radiologist expert
@@ -102,12 +121,25 @@ class AssessmentDataFormatter:
         if not ultrasound_data:
             return None
         
+        ultrasound_main = ultrasound_data.get("ultrasound", {})
+        descriptions = ultrasound_data.get("descriptions", [])
+        
+        # Check if there's any meaningful content
+        has_content = any([
+            ultrasound_main.get("history", "").strip(),
+            ultrasound_main.get("impression", "").strip(),
+            len(descriptions) > 0
+        ])
+        
+        if not has_content:
+            return None
+        
         # Combine ultrasound main data with descriptions
         payload = {
-            "history": ultrasound_data.get("ultrasound", {}).get("history", ""),
-            "comparison": ultrasound_data.get("ultrasound", {}).get("comparison", ""),
-            "impression": ultrasound_data.get("ultrasound", {}).get("impression", ""),
-            "descriptions": make_serializable(ultrasound_data.get("descriptions", []))
+            "history": ultrasound_main.get("history", ""),
+            "comparison": ultrasound_main.get("comparison", ""),
+            "impression": ultrasound_main.get("impression", ""),
+            "descriptions": make_serializable(descriptions)
         }
         
         return {
@@ -129,6 +161,16 @@ class AssessmentDataFormatter:
             Formatted assessment item
         """
         if not cpet_summary_data:
+            return None
+        
+        # Check if there's meaningful CPET data (at least one of the key fields)
+        required_fields = ['INTERPRETATION', 'AEROBIC FITNESS', 'EKG SUMMARY']
+        has_content = any(
+            cpet_summary_data.get(field) and cpet_summary_data.get(field, {}).get('value')
+            for field in required_fields
+        )
+        
+        if not has_content:
             return None
         
         # Build CPET matrix
@@ -161,7 +203,16 @@ class AssessmentDataFormatter:
         Returns:
             Formatted assessment item
         """
-        if not peplan_data:
+        if not peplan_data or len(peplan_data) == 0:
+            return None
+        
+        # Check if list has meaningful content (not just empty dicts)
+        has_content = any(
+            any(v for v in item.values() if v) 
+            for item in peplan_data if isinstance(item, dict)
+        )
+        
+        if not has_content:
             return None
         
         return {
@@ -181,13 +232,37 @@ class AssessmentDataFormatter:
         Returns:
             Formatted assessment item
         """
-        if not documents_data:
+        if not documents_data or len(documents_data) == 0:
             return None
+        
+        # Filter out documents without content reference (content_ref is the PDF stored in summary_store)
+        valid_documents = [
+            doc for doc in documents_data 
+            if doc and doc.get('file_name') and doc.get('content_ref')
+        ]
+        
+        if not valid_documents:
+            logger.debug(f"Rejected {len(documents_data)} documents - missing file_name or content_ref")
+            return None
+        
+        # Ensure only metadata is passed (no binary content)
+        # This prevents binary PDF content from being passed through tool messages
+        clean_documents = [
+            {
+                'file_name': doc.get('file_name'),
+                'content_ref': doc.get('content_ref'),
+                'content_type': doc.get('content_type', 'application/pdf'),
+                'file_path': doc.get('file_path')
+            }
+            for doc in valid_documents
+        ]
+        
+        logger.info(f"  ✓ Accepted {len(clean_documents)} valid lab documents")
         
         return {
             "assessment_type": "labs",
             "assessment_name": "Lab Reports",
-            "payload": make_serializable(documents_data)
+            "payload": clean_documents  # Only clean metadata, no binary content
         }
     
     @staticmethod

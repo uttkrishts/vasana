@@ -109,31 +109,73 @@ class HealthSummaryOrchestrator:
     
     async def generate_summary_stream(self, ticket_number: int) -> AsyncGenerator[Dict[str, Any], None]:
         """
-        Generate a health summary with streaming updates.
+        Generate a health summary with rich, immersive streaming updates.
         
         Args:
             ticket_number: Patient ticket number
             
         Yields:
-            Status updates and final summary
+            Status updates with progress, emojis, and context
         """
+        import time
+        start_time = time.time()
+        
         logger.info(f"🚀 Starting streaming summary generation for ticket {ticket_number}")
         
         # Clear summary store for new request
         reset_summary_store()
-        logger.info("Summary store cleared for new streaming request")
         
         try:
-            # Fetch data
-            yield {"type": "status", "message": "Fetching ticket data..."}
+            # Step 1: Fetch data
+            yield {
+                "type": "progress",
+                "step": 1,
+                "total_steps": 5,
+                "message": "🔍 Fetching patient data from database...",
+                "detail": "Retrieving vitals, labs, imaging, and assessment history",
+                "progress": 10
+            }
+            
             raw_data = fetch_ticket_data(ticket_number)
             
-            # Format data
-            yield {"type": "status", "message": "Formatting assessment items..."}
-            assessment_items = format_ticket_data(raw_data)
+            yield {
+                "type": "progress",
+                "step": 1,
+                "total_steps": 5,
+                "message": "✅ Patient data retrieved successfully",
+                "progress": 20
+            }
             
-            # Process through agents
-            yield {"type": "status", "message": "Processing through multi-agent system..."}
+            # Step 2: Format data
+            yield {
+                "type": "progress",
+                "step": 2,
+                "total_steps": 5,
+                "message": "📋 Processing assessment data...",
+                "detail": "Organizing vitals, CPET, imaging, and lab reports",
+                "progress": 30
+            }
+            
+            assessment_items = format_ticket_data(raw_data)
+            assessment_count = len(assessment_items)
+            
+            yield {
+                "type": "progress",
+                "step": 2,
+                "total_steps": 5,
+                "message": f"✅ Prepared {assessment_count} assessments for analysis",
+                "progress": 40
+            }
+            
+            # Step 3: Analyze assessments
+            yield {
+                "type": "progress",
+                "step": 3,
+                "total_steps": 5,
+                "message": "🧠 Analyzing assessments in parallel...",
+                "detail": "Wellness, behavior, physical exams, and lab reports",
+                "progress": 50
+            }
             
             agent_input = {
                 "role": "user",
@@ -142,20 +184,93 @@ class HealthSummaryOrchestrator:
             
             supervisor = self._get_supervisor()
             
-            for chunk in supervisor.stream({"messages": [agent_input]}):
-                if "supervisor" in chunk and "messages" in chunk["supervisor"]:
-                    messages = chunk["supervisor"]["messages"]
-                    if messages and messages[-1].get("role") == "assistant":
-                        yield {
-                            "type": "chunk",
-                            "content": messages[-1].get("content", "")
-                        }
+            # Step 4: Generate clinical summary
+            yield {
+                "type": "progress",
+                "step": 4,
+                "total_steps": 5,
+                "message": "📝 Generating clinical summary...",
+                "detail": "Synthesizing findings and recommendations",
+                "progress": 65
+            }
             
-            yield {"type": "complete", "message": "Summary generation complete"}
+            # Track last yield time for heartbeats during long operations
+            last_yield_time = time.time()
+            
+            for chunk in supervisor.stream({"messages": [agent_input]}):
+                # Send heartbeat if 20 seconds passed since last yield
+                current_time = time.time()
+                if current_time - last_yield_time > 20:
+                    yield {"type": "heartbeat"}
+                    last_yield_time = current_time
+                
+                # Check for tool calls
+                if "tools" in chunk:
+                    # Extract tool name if available
+                    if chunk["tools"].get("messages"):
+                        for msg in chunk["tools"]["messages"]:
+                            tool_name = getattr(msg, 'name', 'tool')
+                            if tool_name == 'parallel_assessment_batch_worker':
+                                yield {
+                                    "type": "progress",
+                                    "step": 3,
+                                    "total_steps": 5,
+                                    "message": "⚡ Processing all assessments concurrently...",
+                                    "detail": "Fast parallel analysis in progress",
+                                    "progress": 55
+                                }
+                                last_yield_time = time.time()
+                            elif 'plan_expert' in tool_name:
+                                yield {
+                                    "type": "progress",
+                                    "step": 4,
+                                    "total_steps": 5,
+                                    "message": "👨‍⚕️ Clinical expert reviewing findings...",
+                                    "detail": "Integrating assessment results",
+                                    "progress": 70
+                                }
+                                last_yield_time = time.time()
+                            elif 'nutrition_expert' in tool_name:
+                                yield {
+                                    "type": "progress",
+                                    "step": 5,
+                                    "total_steps": 5,
+                                    "message": "🥗 Nutrition expert creating recommendations...",
+                                    "detail": "Tailoring nutrition plan to findings",
+                                    "progress": 85
+                                }
+                                last_yield_time = time.time()
+                
+                # Check for agent responses
+                if "agent" in chunk and "messages" in chunk["agent"]:
+                    messages = chunk["agent"]["messages"]
+                    if messages:
+                        last_message = messages[-1]
+                        if hasattr(last_message, 'content') and last_message.content:
+                            # Streaming the final summary
+                            yield {
+                                "type": "content",
+                                "content": last_message.content,
+                                "progress": 95
+                            }
+                            last_yield_time = time.time()
+            
+            # Step 5: Complete
+            elapsed_time = time.time() - start_time
+            yield {
+                "type": "complete",
+                "message": f"🎉 Clinical summary generated successfully in {elapsed_time:.1f}s",
+                "progress": 100,
+                "elapsed_time": elapsed_time
+            }
             
         except Exception as e:
             logger.exception(f"Error generating summary for ticket {ticket_number}")
-            yield {"type": "error", "message": str(e)}
+            yield {
+                "type": "error",
+                "message": f"❌ Error: {str(e)}",
+                "detail": "Please try again or contact support if the issue persists"
+            }
 
 
 # Singleton instance

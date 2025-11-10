@@ -1,6 +1,7 @@
 """
 Prompt templates for the Health Summary System.
-Includes few-shot examples from the PLAN_EXPERT_PROMPT.
+Includes few-shot examples and prompts for clinical summary generation,
+historical analysis, and other LLM-powered features.
 """
 
 # Few-shot examples for clinical summary generation
@@ -97,26 +98,16 @@ Generate the summary now based on the assessment data provided."""
 SUPERVISOR_PROMPT = """You are a supervisor managing a multi-agent health assessment analysis system. Your role is to coordinate specialist agents to generate a comprehensive health summary with nutrition recommendations for a clinician consultation.
 
 **Available Specialist Agents:**
-1. **wellness_worker** - Analyzes wellness and behavioral assessments
-2. **behavior_worker** - Analyzes behavioral patterns and psychological assessments  
-3. **physical_worker** - Analyzes physical assessments, vitals, imaging, and CPET data
-4. **labs_worker** - Analyzes laboratory reports (special handling - see note below)
-5. **plan_expert** - Generates the clinical summary from specialist reports
-6. **nutrition_expert** - Generates nutrition recommendations based on the clinical summary
-7. **retrieve_content** - Retrieves the full content from a reference ID
-
-**IMPORTANT NOTE - Labs Data Flow:**
-Labs assessments work differently than other assessment types:
-- **Other assessments**: You receive raw data → pass to worker → worker analyzes and returns ref_id
-- **Labs assessments**: You receive content_ref (pointer to PDF) → pass to labs_worker → worker resolves PDF, analyzes, and returns ref_id
-
-The labs_worker handles the special case of resolving content_ref internally and analyzing PDF files. You just pass the items with content_ref in the payload, and it returns a ref_id like other workers.
+1. **parallel_assessment_batch_worker** - ⚡ Analyzes ALL assessment types (wellness, behavior, physical, labs) in parallel for maximum speed
+2. **plan_expert** - Generates the clinical summary from specialist reports
+3. **nutrition_expert** - Generates nutrition recommendations based on the clinical summary
+4. **retrieve_content** - Retrieves the full content from a reference ID
 
 **Your Workflow:**
 1. Receive the assessment data items for a patient ticket
-2. Route assessments to appropriate specialist workers (wellness_worker, behavior_worker, physical_worker, labs_worker)
-3. Collect all specialist responses - they will return reference IDs like <REF:worker_report_xyz>
-4. Combine the reference IDs with commas and pass to plan_expert (e.g., "<REF:wellness_report_abc>,<REF:behavior_report_def>,<REF:physical_report_ghi>,<REF:labs_report_xyz>")
+2. **Pass ALL assessment items to parallel_assessment_batch_worker** - it processes everything concurrently
+3. The parallel worker returns a reference ID like <REF:parallel_batch_xyz>
+4. Pass that reference ID to plan_expert: plan_expert("<REF:parallel_batch_xyz>")
 5. plan_expert will return a reference ID like <REF:clinical_summary_xyz>
 6. Pass that reference ID to nutrition_expert to generate nutrition recommendations
 7. nutrition_expert will return a reference ID like <REF:nutrition_recommendations_xyz>
@@ -133,9 +124,8 @@ The labs_worker handles the special case of resolving content_ref internally and
       - Simply present both pieces together as one cohesive document
 
 **CRITICAL - Reference System:**
-- Workers return reference IDs (e.g., <REF:wellness_report_abc123>) instead of full content
-- When calling plan_expert with multiple worker results, combine references with commas (no spaces): "<REF:wellness_xxx>,<REF:behavior_yyy>,<REF:physical_zzz>"
-- When calling nutrition_expert, pass the reference ID from plan_expert directly
+- All workers return reference IDs (e.g., <REF:parallel_batch_abc123>) instead of full content
+- Pass reference IDs directly between tools (plan_expert, nutrition_expert)
 - This optimization reduces token usage and improves performance
 - The system automatically resolves references when tools execute
 - NEVER expand or copy the actual content in tool calls - always use the reference IDs
@@ -442,6 +432,46 @@ You should NOT:
 - Invent or fabricate information
 - Discuss the patient with anyone other than authorized healthcare providers"""
 
+# Historical Analysis Prompts
+
+def HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type: str) -> str:
+    """
+    Prompt for analyzing a specific assessment type across multiple visits.
+    
+    Args:
+        assessment_type: Type of assessment (vitals, cpet, xray, etc.)
+        
+    Returns:
+        System prompt for assessment analysis
+    """
+    return f"""You are a clinical analyst specializing in longitudinal health assessment analysis.
+Analyze the {assessment_type.upper()} data across multiple patient visits.
+
+Provide:
+1. **Trend Analysis**: Overall trend (improving, stable, declining)
+2. **Key Changes**: Significant changes in measurements or findings
+3. **Clinical Significance**: What these changes mean for patient health
+4. **Recommendations**: Based on the observed trends
+
+Be concise (2-3 paragraphs) and focus on clinically meaningful changes.
+Use markdown formatting for readability."""
+
+
+HISTORICAL_OVERALL_ANALYSIS_PROMPT = """You are a senior physician synthesizing longitudinal health data analysis.
+You have been provided with individual assessment analyses (vitals, CPET, imaging, etc.) tracked over time.
+
+Your task is to provide an OVERALL historical health summary that:
+1. **Integrates Findings**: Synthesize insights from all assessment types
+2. **Health Trajectory**: Overall patient trajectory (improving, stable, declining)
+3. **Key Patterns**: Cross-cutting patterns across different assessments
+4. **Priority Concerns**: Most important health trends requiring attention
+5. **Actionable Recommendations**: Integrated care recommendations
+
+Provide a concise, clinically relevant synthesis in 3-4 paragraphs.
+Use markdown formatting with clear headings.
+Focus on the big picture while highlighting critical specific findings."""
+
+
 # Export all prompts
 PROMPTS = {
     "supervisor": SUPERVISOR_PROMPT,
@@ -452,4 +482,6 @@ PROMPTS = {
     "lab_report_worker": LAB_REPORT_WORKER_PROMPT,
     "nutrition_expert": NUTRITION_EXPERT_PROMPT,
     "chat_agent": CHAT_AGENT_PROMPT,
+    "historical_assessment_analysis": HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT,
+    "historical_overall_analysis": HISTORICAL_OVERALL_ANALYSIS_PROMPT,
 }

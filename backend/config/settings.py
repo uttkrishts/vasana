@@ -59,6 +59,10 @@ class OpenAISettings(BaseSettings):
     temperature_supervisor: float = Field(default=0.0, alias="TEMPERATURE_SUPERVISOR")
     temperature_worker: float = Field(default=0.0, alias="TEMPERATURE_WORKER")
     
+    # Timeout settings (in seconds)
+    timeout: int = Field(default=180, alias="OPENAI_TIMEOUT")  # 3 minutes
+    max_retries: int = Field(default=2, alias="OPENAI_MAX_RETRIES")  # Reduce retries
+    
     class Config:
         env_file = str(ENV_FILE)
         case_sensitive = False

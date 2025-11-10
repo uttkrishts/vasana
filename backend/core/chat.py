@@ -155,7 +155,9 @@ class HealthSummaryChatAgent:
         self.model = ChatOpenAI(
             api_key=settings.openai.api_key,
             model=settings.openai.model_supervisor,
-            temperature=0.3
+            temperature=0.3,
+            timeout=settings.openai.timeout,
+            max_retries=settings.openai.max_retries
         )
         
         # Create tools list
