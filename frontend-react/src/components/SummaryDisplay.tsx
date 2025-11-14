@@ -1,18 +1,32 @@
 import { useState } from 'react'
-import { FileText, Copy, Download, CheckCircle2, FileDown } from 'lucide-react'
+import { FileText, Copy, Download, CheckCircle2, FileDown, RefreshCw } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import { Button } from './ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/Card'
 import { api } from '../api/client'
+import CacheStatusBadge from './CacheStatusBadge'
 
 interface SummaryDisplayProps {
   summary: string
   ticketNumber: number
+  cached?: boolean
+  processingTime?: number
+  generatedAt?: string
+  onRegenerate?: () => void
+  isRegenerating?: boolean
 }
 
-export default function SummaryDisplay({ summary, ticketNumber }: SummaryDisplayProps) {
+export default function SummaryDisplay({ 
+  summary, 
+  ticketNumber, 
+  cached, 
+  processingTime, 
+  generatedAt, 
+  onRegenerate, 
+  isRegenerating = false 
+}: SummaryDisplayProps) {
   const [copied, setCopied] = useState(false)
   const [downloadingLab, setDownloadingLab] = useState(false)
   const [labError, setLabError] = useState<string | null>(null)
@@ -56,11 +70,20 @@ export default function SummaryDisplay({ summary, ticketNumber }: SummaryDisplay
   return (
     <Card className="shadow-lg">
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between mb-4">
           <CardTitle className="flex items-center gap-2">
             <FileText className="w-6 h-6 text-blue-600" />
             Clinical Summary - Ticket #{ticketNumber}
           </CardTitle>
+          <CacheStatusBadge
+            cached={cached}
+            processingTime={processingTime}
+            generatedAt={generatedAt}
+            onRegenerate={onRegenerate}
+            isRegenerating={isRegenerating}
+          />
+        </div>
+        <div className="flex items-center justify-end">
           <div className="flex gap-2">
             <Button 
               onClick={handleDownloadLabReport}

@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react'
-import { CheckCircle2, XCircle, Loader2, User, TrendingUp, FileText, Calendar, Activity } from 'lucide-react'
+import { CheckCircle2, XCircle, Loader2, User, TrendingUp, FileText, Calendar, Activity, RefreshCw } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { api, UserSummaryResponse } from '../api/client'
 import { useJobPolling } from '../hooks/useJobPolling'
 import HistoricalChatInterface from './HistoricalChatInterface'
+import CacheStatusBadge from './CacheStatusBadge'
 
 export default function UserHealthSummary() {
   const [userId, setUserId] = useState('')
@@ -20,6 +21,8 @@ export default function UserHealthSummary() {
   const [userSummary, setUserSummary] = useState<UserSummaryResponse | null>(null)
   const [ticketCount, setTicketCount] = useState<number>(0)
   const [historicalJobId, setHistoricalJobId] = useState<string | null>(null)
+  const [isRegeneratingSummary, setIsRegeneratingSummary] = useState(false)
+  const [isRegeneratingHistorical, setIsRegeneratingHistorical] = useState(false)
 
   // Handler callbacks (defined before hook to avoid dependency issues)
   const handleHistoricalComplete = useCallback((result: any) => {
@@ -164,6 +167,67 @@ export default function UserHealthSummary() {
     alert(`${label} copied to clipboard!`)
   }
 
+  const handleRegenerateSummary = async () => {
+    if (!userId.trim()) return
+
+    setIsRegeneratingSummary(true)
+    setValidationMessage({ 
+      type: 'info', 
+      text: 'Regenerating health summary... This may take 1-2 minutes.' 
+    })
+
+    try {
+      const result = await api.generateUserSummary(userId.trim(), true) // Force regenerate
+      setUserSummary(result)
+      setValidationMessage({ 
+        type: 'success', 
+        text: '✓ Health summary regenerated successfully!' 
+      })
+    } catch (error) {
+      setValidationMessage({ 
+        type: 'error', 
+        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      })
+    } finally {
+      setIsRegeneratingSummary(false)
+    }
+  }
+
+  const handleRegenerateHistorical = async () => {
+    if (!userId.trim()) return
+
+    setIsRegeneratingHistorical(true)
+    setValidationMessage({ 
+      type: 'info', 
+      text: 'Regenerating historical analysis... This may take several minutes.' 
+    })
+
+    try {
+      const result = await api.generateHistoricalAnalysis(userId.trim(), true) // Force regenerate
+      setUserSummary(prev => {
+        if (prev) {
+          return {
+            ...prev,
+            historical_analysis: result.historical_analysis,
+            assessment_analyses: result.assessment_analyses
+          }
+        }
+        return result
+      })
+      setValidationMessage({ 
+        type: 'success', 
+        text: '✓ Historical analysis regenerated successfully!' 
+      })
+    } catch (error) {
+      setValidationMessage({ 
+        type: 'error', 
+        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      })
+    } finally {
+      setIsRegeneratingHistorical(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* Input Card */}
@@ -296,13 +360,24 @@ export default function UserHealthSummary() {
       {userSummary && (
         <Card className="shadow-lg">
           <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50">
-            <CardTitle className="flex items-center gap-2">
-              <FileText className="w-6 h-6 text-blue-600" />
-              Latest Health Summary
-            </CardTitle>
-            <CardDescription>
-              Comprehensive health assessment from ticket #{userSummary.latest_ticket}
-            </CardDescription>
+            <div className="flex items-start justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <FileText className="w-6 h-6 text-blue-600" />
+                  Latest Health Summary
+                </CardTitle>
+                <CardDescription>
+                  Comprehensive health assessment from ticket #{userSummary.latest_ticket}
+                </CardDescription>
+              </div>
+              <CacheStatusBadge
+                cached={userSummary.cached}
+                processingTime={userSummary.processing_time}
+                generatedAt={userSummary.generated_at}
+                onRegenerate={handleRegenerateSummary}
+                isRegenerating={isRegeneratingSummary}
+              />
+            </div>
           </CardHeader>
           <CardContent className="pt-6">
             <div className="bg-gray-50 rounded-lg p-6 max-h-[600px] overflow-y-auto prose prose-sm max-w-none">
@@ -422,13 +497,26 @@ export default function UserHealthSummary() {
       {isValid && (
         <Card className="shadow-lg border-2 border-indigo-100">
           <CardHeader className="bg-gradient-to-r from-indigo-50 to-purple-50">
-            <CardTitle className="flex items-center gap-2">
-              <TrendingUp className="w-6 h-6 text-indigo-600" />
-              Historical Health Analysis
-            </CardTitle>
-            <CardDescription>
-              Longitudinal health trends and changes over {userSummary?.total_tickets || ticketCount} assessment(s)
-            </CardDescription>
+            <div className="flex items-start justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <TrendingUp className="w-6 h-6 text-indigo-600" />
+                  Historical Health Analysis
+                </CardTitle>
+                <CardDescription>
+                  Longitudinal health trends and changes over {userSummary?.total_tickets || ticketCount} assessment(s)
+                </CardDescription>
+              </div>
+              {userSummary?.historical_analysis && (
+                <CacheStatusBadge
+                  cached={userSummary.cached}
+                  processingTime={userSummary.processing_time}
+                  generatedAt={userSummary.generated_at}
+                  onRegenerate={handleRegenerateHistorical}
+                  isRegenerating={isRegeneratingHistorical}
+                />
+              )}
+            </div>
           </CardHeader>
           <CardContent className="pt-6">
             {/* Show Progress when generating */}

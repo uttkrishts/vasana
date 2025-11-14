@@ -393,6 +393,7 @@ async def download_lab_report(ticket_number: int):
 class UserSummaryRequest(BaseModel):
     """Request model for user-based summary generation."""
     user_id: str = Field(description="User/Patient ID")
+    force_regenerate: bool = False
 
 
 class AssessmentAnalysis(BaseModel):
@@ -412,6 +413,9 @@ class UserSummaryResponse(BaseModel):
     historical_analysis: str
     assessment_analyses: List[AssessmentAnalysis] = Field(default_factory=list, description="Individual analyses for each assessment type across all tickets")
     status: str = "success"
+    cached: bool = Field(default=False, description="Whether the response was served from cache")
+    processing_time: Optional[float] = Field(default=None, description="Processing time in seconds")
+    generated_at: Optional[str] = Field(default=None, description="Timestamp when content was generated")
 
 
 @router.get("/users/{user_id}/validate")
@@ -509,7 +513,32 @@ async def generate_user_summary(request: UserSummaryRequest) -> UserSummaryRespo
         
         # Generate summary for latest ticket
         orchestrator = get_orchestrator()
-        latest_summary = orchestrator.generate_summary(latest_ticket)
+        
+        # Check if we have cached summary first (unless force regenerate)
+        if not request.force_regenerate:
+            # Try to get cached summary from database
+            from backend.core.services.database_service import db_integration_service
+            cached_summary = db_integration_service.summary_service.get_summary(request.user_id, latest_ticket)
+            
+            if cached_summary:
+                logger.info(f"Returning cached summary for user {request.user_id}, ticket {latest_ticket}")
+                return UserSummaryResponse(
+                    user_id=request.user_id,
+                    latest_ticket=latest_ticket,
+                    total_tickets=len(tickets),
+                    summary=cached_summary.summary_text,
+                    historical_analysis="",  # Empty by default, use /historical endpoint to generate
+                    status="success",
+                    cached=True,
+                    processing_time=cached_summary.processing_time_seconds,
+                    generated_at=cached_summary.created_at.isoformat() if cached_summary.created_at else None
+                )
+        
+        # Generate new summary
+        import time
+        start_time = time.time()
+        latest_summary = orchestrator.generate_summary(latest_ticket, member_id=request.user_id)
+        processing_time = time.time() - start_time
         
         return UserSummaryResponse(
             user_id=request.user_id,
@@ -517,7 +546,10 @@ async def generate_user_summary(request: UserSummaryRequest) -> UserSummaryRespo
             total_tickets=len(tickets),
             summary=latest_summary,
             historical_analysis="",  # Empty by default, use /historical endpoint to generate
-            status="success"
+            status="success",
+            cached=False,
+            processing_time=processing_time,
+            generated_at=time.strftime('%Y-%m-%dT%H:%M:%S')
         )
         
     except HTTPException:
@@ -594,7 +626,8 @@ async def generate_historical_analysis_stream(user_id: str):
                 analysis_service = get_historical_analysis_service()
                 async for update in analysis_service.analyze_historical_trends_stream(
                     tickets=tickets,
-                    latest_summary=latest_summary
+                    latest_summary=latest_summary,
+                    member_id=user_id
                 ):
                     yield f"data: {json.dumps(update)}\n\n"
                     last_message_time = time.monotonic()
@@ -665,9 +698,52 @@ async def generate_historical_analysis(request: UserSummaryRequest) -> UserSumma
         latest_ticket = tickets[0]['ticket_number']
         logger.info(f"Latest ticket for user {request.user_id}: {latest_ticket}")
         
+        # Check if we have cached analysis first (unless force regenerate)
+        if not request.force_regenerate and len(tickets) > 1:
+            from backend.core.services.database_service import db_integration_service
+            cached_analysis = db_integration_service.historical_service.get_latest_analysis(request.user_id)
+            
+            if cached_analysis:
+                # Check if ticket list matches
+                tickets_analyzed = [t['ticket_number'] for t in tickets[:5]]
+                if set(cached_analysis.tickets_analyzed) == set(tickets_analyzed):
+                    logger.info(f"Returning cached historical analysis for user {request.user_id}")
+                    
+                    # Get cached summary too
+                    cached_summary = db_integration_service.summary_service.get_summary(request.user_id, latest_ticket)
+                    summary_text = cached_summary.summary_text if cached_summary else ""
+                    
+                    # Get assessment analyses
+                    _, assessment_analyses_db = db_integration_service.historical_service.get_analysis_with_assessments(cached_analysis.id)
+                    assessment_analyses = [
+                        AssessmentAnalysis(
+                            assessment_type=aa.assessment_type,
+                            assessment_name=aa.assessment_name,
+                            analysis=aa.analysis_text,
+                            ticket_count=aa.ticket_count
+                        ) for aa in assessment_analyses_db
+                    ]
+                    
+                    return UserSummaryResponse(
+                        user_id=request.user_id,
+                        latest_ticket=latest_ticket,
+                        total_tickets=len(tickets),
+                        summary=summary_text,
+                        historical_analysis=cached_analysis.overall_analysis,
+                        assessment_analyses=assessment_analyses,
+                        status="success",
+                        cached=True,
+                        processing_time=cached_analysis.processing_time_seconds,
+                        generated_at=cached_analysis.created_at.isoformat() if cached_analysis.created_at else None
+                    )
+        
+        # Generate new analysis
+        import time
+        start_time = time.time()
+        
         # Generate summary for latest ticket
         orchestrator = get_orchestrator()
-        latest_summary = orchestrator.generate_summary(latest_ticket)
+        latest_summary = orchestrator.generate_summary(latest_ticket, member_id=request.user_id)
         
         # Generate historical analysis if user has multiple tickets
         historical_analysis = ""
@@ -678,7 +754,8 @@ async def generate_historical_analysis(request: UserSummaryRequest) -> UserSumma
             analysis_service = get_historical_analysis_service()
             result = analysis_service.analyze_historical_trends(
                 tickets=tickets,
-                latest_summary=latest_summary
+                latest_summary=latest_summary,
+                member_id=request.user_id
             )
             historical_analysis = result.get('overall_analysis', '')
             assessment_analyses = [
@@ -687,6 +764,8 @@ async def generate_historical_analysis(request: UserSummaryRequest) -> UserSumma
         else:
             historical_analysis = "This is the user's first assessment. No historical data available for comparison."
         
+        processing_time = time.time() - start_time
+        
         return UserSummaryResponse(
             user_id=request.user_id,
             latest_ticket=latest_ticket,
@@ -694,7 +773,10 @@ async def generate_historical_analysis(request: UserSummaryRequest) -> UserSumma
             summary=latest_summary,
             historical_analysis=historical_analysis,
             assessment_analyses=assessment_analyses,
-            status="success"
+            status="success",
+            cached=False,
+            processing_time=processing_time,
+            generated_at=time.strftime('%Y-%m-%dT%H:%M:%S')
         )
         
     except HTTPException:

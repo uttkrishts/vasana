@@ -18,7 +18,7 @@ load_dotenv(ENV_FILE)
 
 
 class DatabaseSettings(BaseSettings):
-    """Database configuration settings."""
+    """Main database configuration settings (for fetching source data)."""
     
     host: str = Field(default="localhost", alias="DB_HOST")
     port: int = Field(default=5432, alias="DB_PORT")
@@ -40,6 +40,38 @@ class DatabaseSettings(BaseSettings):
     @property
     def psycopg2_connection_params(self) -> dict:
         """Generate psycopg2 connection parameters."""
+        return {
+            "host": self.host,
+            "port": self.port,
+            "dbname": self.name,
+            "user": self.user,
+            "password": self.password,
+        }
+
+
+class CacheDatabaseSettings(BaseSettings):
+    """Cache database configuration settings (for storing summaries and analyses)."""
+    
+    host: str = Field(default="localhost", alias="CACHE_DB_HOST")
+    port: int = Field(default=5432, alias="CACHE_DB_PORT")
+    name: str = Field(default="vasana_cache", alias="CACHE_DB_NAME")
+    user: str = Field(default="postgres", alias="CACHE_DB_USER")
+    password: str = Field(default="", alias="CACHE_DB_PASSWORD")
+    db_schema: str = Field(default="public", alias="CACHE_DB_SCHEMA")
+    
+    class Config:
+        env_file = str(ENV_FILE)
+        case_sensitive = False
+        extra = "ignore"  # Ignore extra env vars
+    
+    @property
+    def connection_string(self) -> str:
+        """Generate PostgreSQL connection string for cache database."""
+        return f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.name}"
+    
+    @property
+    def psycopg2_connection_params(self) -> dict:
+        """Generate psycopg2 connection parameters for cache database."""
         return {
             "host": self.host,
             "port": self.port,
@@ -109,6 +141,7 @@ class Settings(BaseSettings):
     """Main application settings."""
     
     database: DatabaseSettings = DatabaseSettings()
+    cache_database: CacheDatabaseSettings = CacheDatabaseSettings()
     openai: OpenAISettings = OpenAISettings()
     server: ServerSettings = ServerSettings()
     aws: AWSSettings = AWSSettings()

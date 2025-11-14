@@ -85,6 +85,9 @@ export interface UserSummaryResponse {
   historical_analysis: string
   assessment_analyses: AssessmentAnalysis[]
   status: string
+  cached?: boolean
+  processing_time?: number
+  generated_at?: string
 }
 
 export interface JobResponse {
@@ -246,13 +249,16 @@ export const api = {
     return response.json()
   },
 
-  async generateUserSummary(userId: string): Promise<UserSummaryResponse> {
+  async generateUserSummary(userId: string, forceRegenerate: boolean = false): Promise<UserSummaryResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/users/summary/generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ user_id: userId }),
+      body: JSON.stringify({ 
+        user_id: userId,
+        force_regenerate: forceRegenerate
+      }),
     })
     
     if (!response.ok) {
@@ -266,13 +272,16 @@ export const api = {
   // NOTE: This is the OLD blocking endpoint - kept for backwards compatibility
   // For the immersive experience, use EventSource to connect to:
   // GET /api/v1/users/{userId}/historical/stream
-  async generateHistoricalAnalysis(userId: string): Promise<UserSummaryResponse> {
+  async generateHistoricalAnalysis(userId: string, forceRegenerate: boolean = false): Promise<UserSummaryResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/users/summary/historical`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ user_id: userId }),
+      body: JSON.stringify({ 
+        user_id: userId,
+        force_regenerate: forceRegenerate
+      }),
     })
     
     if (!response.ok) {

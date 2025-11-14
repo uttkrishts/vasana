@@ -4,6 +4,7 @@ Historical health data analysis service for tracking health changes over time.
 
 import logging
 import time
+import hashlib
 from typing import Dict, Any, List, AsyncGenerator
 from langchain_openai import ChatOpenAI
 from langchain.schema import SystemMessage, HumanMessage
@@ -13,6 +14,7 @@ from backend.core.prompts.templates import (
     HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT,
     HISTORICAL_OVERALL_ANALYSIS_PROMPT
 )
+from backend.core.services.database_service import db_integration_service
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +35,17 @@ class HistoricalAnalysisService:
     def analyze_historical_trends(
         self, 
         tickets: List[Dict[str, Any]], 
-        latest_summary: str
+        latest_summary: str,
+        member_id: str = None
     ) -> Dict[str, Any]:
         """
         Analyze historical health trends by assessment type across all tickets.
+        Checks database cache first, generates new analysis if not found.
         
         Args:
             tickets: List of ticket numbers and dates
             latest_summary: The generated summary for the latest ticket
+            member_id: Member ID for database storage
             
         Returns:
             Dictionary with overall analysis and assessment-wise summaries
@@ -49,6 +54,49 @@ class HistoricalAnalysisService:
         from backend.core.data import fetch_ticket_data
         
         logger.info(f"Analyzing historical trends for {len(tickets)} tickets...")
+        start_time = time.time()
+        
+        # Extract member_id from tickets if not provided
+        if not member_id and tickets:
+            # Try to get member_id from the first ticket
+            first_ticket_num = tickets[0]['ticket_number']
+            try:
+                first_ticket_data = fetch_ticket_data(first_ticket_num)
+                member_id = str(first_ticket_data.get('user_id') or first_ticket_data.get('patient_id') or first_ticket_data.get('member_id', ''))
+                if not member_id:
+                    member_id = f"ticket_{first_ticket_num}"
+            except Exception as e:
+                logger.warning(f"Could not extract member_id from ticket {first_ticket_num}: {e}")
+                member_id = f"ticket_{first_ticket_num}"
+        
+        logger.info(f"Processing historical analysis for member_id: {member_id}")
+        
+        # Check if historical analysis already exists in database
+        logger.info("Checking database cache for historical analysis...")
+        
+        # Create a hash of the input data for cache validation
+        tickets_analyzed = [t['ticket_number'] for t in tickets[:5]]
+        cache_key = f"{member_id}_{sorted(tickets_analyzed)}_{hashlib.sha256(latest_summary.encode()).hexdigest()[:16]}"
+        
+        existing_analysis = db_integration_service.historical_service.get_latest_analysis(member_id)
+        if existing_analysis and set(existing_analysis.tickets_analyzed) == set(tickets_analyzed):
+            logger.info(f"✅ Found cached historical analysis for member {member_id}")
+            # Get assessment analyses
+            _, assessment_analyses = db_integration_service.historical_service.get_analysis_with_assessments(existing_analysis.id)
+            
+            return {
+                'overall_analysis': existing_analysis.overall_analysis,
+                'assessment_analyses': [
+                    {
+                        'assessment_type': aa.assessment_type,
+                        'assessment_name': aa.assessment_name,
+                        'analysis': aa.analysis_text,
+                        'ticket_count': aa.ticket_count
+                    } for aa in assessment_analyses
+                ]
+            }
+        
+        logger.info("No cached analysis found or tickets have changed. Generating new analysis...")
         
         # Limit to last 5 tickets for analysis
         tickets_to_analyze = tickets[:5]
@@ -136,6 +184,23 @@ class HistoricalAnalysisService:
         # Generate overall summary using individual assessments
         overall_analysis = self._generate_overall_analysis(assessment_analyses, latest_summary)
         
+        # Store historical analysis in database
+        processing_time = time.time() - start_time
+        logger.info(f"Storing historical analysis in database (processing time: {processing_time:.2f}s)...")
+        
+        try:
+            stored_analysis = db_integration_service.store_historical_analysis_result(
+                member_id=member_id,
+                overall_analysis=overall_analysis,
+                tickets_analyzed=tickets_analyzed,
+                assessment_analyses=assessment_analyses,
+                processing_time=processing_time
+            )
+            logger.info(f"✅ Historical analysis stored in database with ID: {stored_analysis.id}")
+        except Exception as e:
+            logger.error(f"⚠️  Failed to store historical analysis in database: {e}")
+            # Continue anyway - don't fail the request if database storage fails
+        
         logger.info("✅ Historical analysis complete")
         return {
             'overall_analysis': overall_analysis,
@@ -145,7 +210,8 @@ class HistoricalAnalysisService:
     async def analyze_historical_trends_stream(
         self,
         tickets: List[Dict[str, Any]],
-        latest_summary: str
+        latest_summary: str,
+        member_id: str = None
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
         Analyze historical health trends with streaming progress updates.
