@@ -235,7 +235,7 @@ export const api = {
   async validateUser(userId: string): Promise<UserValidationResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/users/${userId}/validate`)
     if (!response.ok) {
-      throw new Error('Failed to validate user')
+      throw new Error('Failed to validate member')
     }
     return response.json()
   },
@@ -244,7 +244,7 @@ export const api = {
     const response = await fetchWithTimeout(`${API_BASE}/users/${userId}/tickets`)
     if (!response.ok) {
       const error = await response.json()
-      throw new Error(error.detail || 'Failed to fetch user tickets')
+      throw new Error(error.detail || 'Failed to fetch member tickets')
     }
     return response.json()
   },
@@ -263,7 +263,7 @@ export const api = {
     
     if (!response.ok) {
       const error = await response.json()
-      throw new Error(error.detail || 'Failed to generate user summary')
+      throw new Error(error.detail || 'Failed to generate member summary')
     }
     
     return response.json()

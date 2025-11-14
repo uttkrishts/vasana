@@ -87,7 +87,7 @@ function App() {
 
         {/* Footer */}
         <footer className="mt-16 text-center text-gray-500 text-sm">
-          <p>&copy; 2024 Vasana Health Summary System</p>
+          <p>&copy; 2025 Vasana Health Summary System</p>
         </footer>
       </div>
     </div>

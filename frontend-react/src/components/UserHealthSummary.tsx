@@ -76,12 +76,12 @@ export default function UserHealthSummary() {
 
   const handleValidate = async () => {
     if (!userId.trim()) {
-      setValidationMessage({ type: 'error', text: 'Please enter a user ID' })
+      setValidationMessage({ type: 'error', text: 'Please enter a member ID' })
       return
     }
 
     setIsValidating(true)
-    setValidationMessage({ type: 'info', text: 'Validating user...' })
+    setValidationMessage({ type: 'info', text: 'Validating member...' })
 
     try {
       const result = await api.validateUser(userId.trim())
@@ -89,21 +89,21 @@ export default function UserHealthSummary() {
       if (result.is_valid) {
         setValidationMessage({ 
           type: 'success', 
-          text: `✓ User found with ${result.ticket_count} ticket(s)` 
+          text: `✓ Member found with ${result.ticket_count} ticket(s)` 
         })
         setIsValid(true)
         setTicketCount(result.ticket_count)
       } else {
         setValidationMessage({ 
           type: 'error', 
-          text: `✗ ${result.message}. Please check the user ID.` 
+          text: `✗ ${result.message}. Please check the member ID.` 
         })
         setIsValid(false)
       }
     } catch (error) {
       setValidationMessage({ 
         type: 'error', 
-        text: `Error validating user: ${error instanceof Error ? error.message : 'Unknown error'}` 
+        text: `Error validating member: ${error instanceof Error ? error.message : 'Unknown error'}` 
       })
       setIsValid(false)
     } finally {
@@ -113,7 +113,7 @@ export default function UserHealthSummary() {
 
   const handleGenerate = async () => {
     if (!userId.trim()) {
-      setValidationMessage({ type: 'error', text: 'Please enter a user ID' })
+      setValidationMessage({ type: 'error', text: 'Please enter a member ID' })
       return
     }
 
@@ -142,7 +142,7 @@ export default function UserHealthSummary() {
 
   const handleGenerateHistorical = async () => {
     if (!userId.trim()) {
-      setValidationMessage({ type: 'error', text: 'Please enter a user ID' })
+      setValidationMessage({ type: 'error', text: 'Please enter a member ID' })
       return
     }
 
@@ -235,10 +235,10 @@ export default function UserHealthSummary() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <User className="w-6 h-6 text-blue-600" />
-            Enter User ID
+            Enter Member ID
           </CardTitle>
           <CardDescription>
-            Enter a user/patient ID to generate a comprehensive health summary with historical analysis
+            Enter a member/patient ID to generate a comprehensive health summary with historical analysis
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -317,7 +317,7 @@ export default function UserHealthSummary() {
                   <User className="w-6 h-6 text-blue-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-gray-600">User ID</p>
+                  <p className="text-sm text-gray-600">Member ID</p>
                   <p className="text-lg font-semibold">{userSummary.user_id}</p>
                 </div>
               </div>
