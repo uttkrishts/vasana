@@ -55,18 +55,18 @@ export default function HistoricalAnalysisProgressTracker({
       eventSource = new EventSource(streamUrl)
       
       // Reset heartbeat on any message
-      const resetHeartbeat = () => {
-        if (heartbeatTimeout) clearTimeout(heartbeatTimeout)
-        // Set timeout to 1 hour - if no message received, assume connection is dead
-        heartbeatTimeout = setTimeout(() => {
-          console.warn('No heartbeat received, reconnecting...')
-          if (eventSource && reconnectAttempts < maxReconnectAttempts) {
-            eventSource.close()
-            reconnectAttempts++
-            setTimeout(connect, 1000)
-          }
-        }, 3600000) // 1 hour (matches fetch timeout)
-      }
+      // const resetHeartbeat = () => {
+      //   if (heartbeatTimeout) clearTimeout(heartbeatTimeout)
+      //   // Set timeout to 1 hour - if no message received, assume connection is dead
+      //   heartbeatTimeout = setTimeout(() => {
+      //     console.warn('No heartbeat received, reconnecting...')
+      //     if (eventSource && reconnectAttempts < maxReconnectAttempts) {
+      //       eventSource.close()
+      //       reconnectAttempts++
+      //       setTimeout(connect, 1000)
+      //     }
+      //   }, 3600000) // 1 hour (matches fetch timeout)
+      // }
 
       eventSource.onopen = () => {
         console.log('SSE connection opened')

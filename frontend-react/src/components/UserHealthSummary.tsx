@@ -8,6 +8,7 @@ import { Input } from './ui/Input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card'
 import { api, UserSummaryResponse } from '../api/client'
 import { useJobPolling } from '../hooks/useJobPolling'
+import HistoricalChatInterface from './HistoricalChatInterface'
 
 export default function UserHealthSummary() {
   const [userId, setUserId] = useState('')
@@ -518,6 +519,15 @@ export default function UserHealthSummary() {
             )}
           </CardContent>
         </Card>
+      )}
+
+      {/* Historical Chat Interface */}
+      {userSummary && (userSummary.summary || userSummary.historical_analysis) && (
+        <HistoricalChatInterface 
+          userId={userSummary.user_id}
+          context={userSummary.summary}
+          historicalAnalysis={userSummary.historical_analysis}
+        />
       )}
     </div>
   )

@@ -105,6 +105,12 @@ export interface JobStatusResponse {
   error?: string
 }
 
+export interface UserChatResponse {
+  user_id: string
+  response: string
+  status: string
+}
+
 export const api = {
   async validateTicket(ticketNumber: number): Promise<ValidationResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/tickets/${ticketNumber}/validate`)
@@ -152,6 +158,32 @@ export const api = {
       },
       body: JSON.stringify({
         ticket_number: ticketNumber,
+        message,
+        context,
+        conversation_history: conversationHistory,
+      }),
+    })
+    
+    if (!response.ok) {
+      throw new Error('Failed to send message')
+    }
+    
+    return response.json()
+  },
+
+  async chatWithUser(
+    userId: string, 
+    message: string, 
+    context: string,
+    conversationHistory: Array<{role: string; content: string}> = []
+  ): Promise<UserChatResponse> {
+    const response = await fetchWithTimeout(`${API_BASE}/users/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        user_id: userId,
         message,
         context,
         conversation_history: conversationHistory,

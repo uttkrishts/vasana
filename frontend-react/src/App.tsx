@@ -41,7 +41,7 @@ function App() {
               }`}
             >
               <Users className="w-5 h-5" />
-              User-Based Summary
+              Member-Based Summary
             </button>
             <button
               onClick={() => setViewMode('ticket')}

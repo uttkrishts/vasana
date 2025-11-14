@@ -34,6 +34,14 @@ class ChatRequest(BaseModel):
     conversation_history: List[ChatMessage] = Field(default=[], description="Previous conversation messages")
 
 
+class UserChatRequest(BaseModel):
+    """Request model for user-based chat interaction."""
+    user_id: str = Field(description="User/Patient ID")
+    message: str = Field(description="User message/question")
+    context: str = Field(default="", description="Previous summary context")
+    conversation_history: List[ChatMessage] = Field(default=[], description="Previous conversation messages")
+
+
 class SummaryResponse(BaseModel):
     """Response model for summary generation."""
     ticket_number: int
@@ -193,6 +201,69 @@ async def chat_with_summary(request: ChatRequest) -> Dict[str, Any]:
         raise
     except Exception as e:
         logger.exception(f"Error in chat for ticket {request.ticket_number}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/users/chat")
+async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
+    """
+    Chat with the system about a user's health summary and historical analysis.
+    
+    Args:
+        request: User chat request with user ID, message, and context
+        
+    Returns:
+        Chat response with assistant's answer
+    """
+    try:
+        logger.info(f"Processing user chat request for user {request.user_id}")
+        
+        if not request.context:
+            raise HTTPException(
+                status_code=400, 
+                detail="Context (summary) is required for chat functionality"
+            )
+        
+        # Get chat agent
+        chat_agent = get_chat_agent()
+        
+        # Convert conversation history to dict format
+        history = [msg.model_dump() for msg in request.conversation_history] if request.conversation_history else []
+        
+        # For user-based chat, we need to get the latest ticket number for data retrieval
+        # Get user service to find the latest ticket
+        user_service = get_user_service()
+        tickets = user_service.get_user_tickets(request.user_id)
+        
+        if not tickets:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No tickets found for user {request.user_id}"
+            )
+        
+        # Extract ticket numbers and use the latest one for data retrieval context
+        # tickets is a list of dicts with 'ticket_number' and 'ticket_date' keys
+        ticket_numbers = [ticket['ticket_number'] for ticket in tickets]
+        latest_ticket = max(ticket_numbers)
+        
+        # Get response from chat agent with data retrieval capabilities
+        response = chat_agent.chat(
+            user_message=request.message,
+            summary_context=request.context,
+            ticket_number=latest_ticket,
+            conversation_history=history
+        )
+        
+        return {
+            "user_id": request.user_id,
+            "response": response,
+            "status": "success"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error in user chat for user {request.user_id}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
