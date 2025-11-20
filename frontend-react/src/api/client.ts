@@ -10,13 +10,13 @@ const DEFAULT_TIMEOUT = 3600000
  * @param timeout - Timeout in milliseconds (default: 1 hour)
  */
 async function fetchWithTimeout(
-  url: string, 
-  options: RequestInit = {}, 
+  url: string,
+  options: RequestInit = {},
   timeout: number = DEFAULT_TIMEOUT
 ): Promise<Response> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), timeout)
-  
+
   try {
     const response = await fetch(url, {
       ...options,
@@ -122,63 +122,11 @@ export const api = {
     }
     return response.json()
   },
-
-  // NOTE: This is the OLD blocking endpoint - kept for backwards compatibility
-  // For the immersive experience, use SummaryProgressTracker component directly
-  // which connects to: GET /api/v1/tickets/{ticketNumber}/stream
-  async generateSummary(ticketNumber: number): Promise<SummaryResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/summary/generate`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ ticket_number: ticketNumber }),
-    })
-    
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.detail || 'Failed to generate summary')
-    }
-    
-    return response.json()
-  },
-
-  // Get the streaming URL for immersive progress tracking
-  getStreamingUrl(ticketNumber: number): string {
-    return `${API_BASE}/tickets/${ticketNumber}/stream`
-  },
-
-  async chat(
-    ticketNumber: number, 
-    message: string, 
-    context: string,
-    conversationHistory: Array<{role: string; content: string}> = []
-  ): Promise<ChatResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/chat`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        ticket_number: ticketNumber,
-        message,
-        context,
-        conversation_history: conversationHistory,
-      }),
-    })
-    
-    if (!response.ok) {
-      throw new Error('Failed to send message')
-    }
-    
-    return response.json()
-  },
-
   async chatWithUser(
-    userId: string, 
-    message: string, 
+    userId: string,
+    message: string,
     context: string,
-    conversationHistory: Array<{role: string; content: string}> = []
+    conversationHistory: Array<{ role: string; content: string }> = []
   ): Promise<UserChatResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/users/chat`, {
       method: 'POST',
@@ -192,44 +140,15 @@ export const api = {
         conversation_history: conversationHistory,
       }),
     })
-    
+
     if (!response.ok) {
       throw new Error('Failed to send message')
     }
-    
+
     return response.json()
   },
-// TODO Remove this api from BE as well as FE
-  async downloadLabReport(ticketNumber: number): Promise<void> {
-    const response = await fetchWithTimeout(`${API_BASE}/tickets/${ticketNumber}/lab-report`)
-    
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to download lab report' }))
-      throw new Error(error.detail || 'Failed to download lab report')
-    }
-    
-    // Get filename from Content-Disposition header or use default
-    const contentDisposition = response.headers.get('Content-Disposition')
-    let filename = `lab_report_${ticketNumber}.pdf`
-    
-    if (contentDisposition) {
-      const filenameMatch = contentDisposition.match(/filename="?(.+)"?/i)
-      if (filenameMatch) {
-        filename = filenameMatch[1]
-      }
-    }
-    
-    // Download the file
-    const blob = await response.blob()
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    window.URL.revokeObjectURL(url)
-  },
+  // TODO Remove this api from BE as well as FE
+
 
   // User-based endpoints
   async validateUser(userId: string): Promise<UserValidationResponse> {
@@ -255,17 +174,17 @@ export const api = {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ 
+      body: JSON.stringify({
         user_id: userId,
         force_regenerate: forceRegenerate
       }),
     })
-    
+
     if (!response.ok) {
       const error = await response.json()
       throw new Error(error.detail || 'Failed to generate member summary')
     }
-    
+
     return response.json()
   },
 
@@ -278,17 +197,17 @@ export const api = {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ 
+      body: JSON.stringify({
         user_id: userId,
         force_regenerate: forceRegenerate
       }),
     })
-    
+
     if (!response.ok) {
       const error = await response.json()
       throw new Error(error.detail || 'Failed to generate historical analysis')
     }
-    
+
     return response.json()
   },
 
@@ -309,12 +228,12 @@ export const api = {
       },
       body: JSON.stringify({ ticket_number: ticketNumber }),
     })
-    
+
     if (!response.ok) {
       const error = await response.json()
       throw new Error(error.detail || 'Failed to submit summary job')
     }
-    
+
     return response.json()
   },
 
@@ -326,24 +245,23 @@ export const api = {
       },
       body: JSON.stringify({ user_id: userId }),
     })
-    
+
     if (!response.ok) {
       const error = await response.json()
       throw new Error(error.detail || 'Failed to submit historical job')
     }
-    
+
     return response.json()
   },
 
   async getJobStatus(jobId: string): Promise<JobStatusResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/jobs/${jobId}/status`)
-    
+
     if (!response.ok) {
       const error = await response.json()
       throw new Error(error.detail || 'Failed to get job status')
     }
-    
+
     return response.json()
   },
 }
-

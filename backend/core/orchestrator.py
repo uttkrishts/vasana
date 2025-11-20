@@ -28,7 +28,7 @@ class HealthSummaryOrchestrator:
             self.supervisor = build_supervisor()
         return self.supervisor
     
-    def generate_summary(self, ticket_number: int, member_id: str = None, force_generate: bool = False) -> str:
+    def generate_summary(self, ticket_number: int, member_id: str = None, force_generate: bool = False, existing_data: Dict[str, Any] = None) -> str:
         """
         Generate a health summary for a ticket number.
         Checks database cache first, generates new summary if not found.
@@ -36,6 +36,8 @@ class HealthSummaryOrchestrator:
         Args:
             ticket_number: Patient ticket number
             member_id: Optional member ID (will be extracted from ticket if not provided)
+            force_generate: Force regeneration of summary
+            existing_data: Optional pre-fetched ticket data to avoid DB call
             
         Returns:
             Generated clinical summary
@@ -44,8 +46,12 @@ class HealthSummaryOrchestrator:
         start_time = time.time()
         
         # Step 1: Fetch all data to get member_id and check cache
-        logger.info("Step 1: Fetching ticket data...")
-        raw_data = fetch_ticket_data(ticket_number)
+        if existing_data:
+            logger.info("Step 1: Using provided ticket data...")
+            raw_data = existing_data
+        else:
+            logger.info("Step 1: Fetching ticket data...")
+            raw_data = fetch_ticket_data(ticket_number)
         
         # Extract member_id from ticket data if not provided
         if not member_id:

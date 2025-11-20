@@ -36,7 +36,8 @@ class HistoricalAnalysisService:
         self, 
         tickets: List[Dict[str, Any]], 
         latest_summary: str,
-        member_id: str = None
+        member_id: str = None,
+        latest_ticket_data: Dict[str, Any] = None
     ) -> Dict[str, Any]:
         """
         Analyze historical health trends by assessment type across all tickets.
@@ -46,6 +47,7 @@ class HistoricalAnalysisService:
             tickets: List of ticket numbers and dates
             latest_summary: The generated summary for the latest ticket
             member_id: Member ID for database storage
+            latest_ticket_data: Optional data for the latest ticket to avoid re-fetching
             
         Returns:
             Dictionary with overall analysis and assessment-wise summaries
@@ -61,7 +63,10 @@ class HistoricalAnalysisService:
             # Try to get member_id from the first ticket
             first_ticket_num = tickets[0]['ticket_number']
             try:
-                first_ticket_data = fetch_ticket_data(first_ticket_num)
+                if latest_ticket_data and latest_ticket_data.get('ticket_number') == first_ticket_num:
+                    first_ticket_data = latest_ticket_data
+                else:
+                    first_ticket_data = fetch_ticket_data(first_ticket_num)
                 member_id = str(first_ticket_data.get('user_id') or first_ticket_data.get('patient_id') or first_ticket_data.get('member_id', ''))
                 if not member_id:
                     member_id = f"ticket_{first_ticket_num}"
@@ -109,7 +114,10 @@ class HistoricalAnalysisService:
             
             try:
                 # Fetch raw data for this ticket
-                data = fetch_ticket_data(ticket_num)
+                if latest_ticket_data and latest_ticket_data.get('ticket_number') == ticket_num:
+                    data = latest_ticket_data
+                else:
+                    data = fetch_ticket_data(ticket_num)
                 
                 # Check if ticket has any meaningful assessment data
                 has_data = any([
