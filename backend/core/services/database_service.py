@@ -41,7 +41,7 @@ class SummaryService:
     
     def create_summary(self, member_id: str, ticket_number: int, summary_text: str, 
                       source_data: Dict[str, Any] = None, processing_time: float = None) -> Summary:
-        """Create a new summary."""
+        """Create a new summary (or update if exists)."""
         try:
             
             # Generate hash of source data for caching
@@ -52,7 +52,7 @@ class SummaryService:
                 serialized_source_data = serialize_for_json(source_data)
                 source_hash = hashlib.sha256(str(source_data).encode()).hexdigest()
             
-            return self.repo.create_summary(
+            return self.repo.upsert_summary(
                 member_id=member_id,
                 ticket_number=ticket_number,
                 summary_text=summary_text,
@@ -62,7 +62,7 @@ class SummaryService:
                 processing_status="completed"
             )
         except Exception as e:
-            logger.error(f"Error creating summary for member {member_id}, ticket {ticket_number}: {e}")
+            logger.error(f"Error creating/updating summary for member {member_id}, ticket {ticket_number}: {e}")
             raise
     
     def get_summary(self, member_id: str, ticket_number: int) -> Optional[Summary]:
@@ -124,11 +124,11 @@ class HistoricalAnalysisService:
     
     def create_analysis(self, member_id: str, overall_analysis: str, tickets_analyzed: List[int],
                        assessment_analyses: List[Dict[str, Any]] = None, processing_time: float = None) -> HistoricalAnalysis:
-        """Create a new historical analysis with assessment analyses."""
+        """Create a new historical analysis with assessment analyses (or replace if exists)."""
         try:
             
-            # Create historical analysis
-            analysis = self.repo.create_analysis(
+            # Create/replace historical analysis (deletes old ones and creates new)
+            analysis = self.repo.upsert_analysis(
                 member_id=member_id,
                 overall_analysis=overall_analysis,
                 tickets_analyzed=tickets_analyzed,
@@ -152,7 +152,7 @@ class HistoricalAnalysisService:
             
             return analysis
         except Exception as e:
-            logger.error(f"Error creating historical analysis for member {member_id}: {e}")
+            logger.error(f"Error creating/updating historical analysis for member {member_id}: {e}")
             raise
     
     def get_latest_analysis(self, member_id: str) -> Optional[HistoricalAnalysis]:

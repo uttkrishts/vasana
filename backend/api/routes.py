@@ -537,7 +537,7 @@ async def generate_user_summary(request: UserSummaryRequest) -> UserSummaryRespo
         # Generate new summary
         import time
         start_time = time.time()
-        latest_summary = orchestrator.generate_summary(latest_ticket, member_id=request.user_id)
+        latest_summary = orchestrator.generate_summary(latest_ticket, member_id=request.user_id, force_generate=request.force_regenerate)
         processing_time = time.time() - start_time
         
         return UserSummaryResponse(

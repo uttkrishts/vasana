@@ -132,6 +132,44 @@ class SummaryRepository(BaseRepository):
                 Summary.processing_status == status
             ).order_by(Summary.created_at).limit(limit).all()
             return detach_from_session(db, instances)
+    
+    def upsert_summary(self, member_id: str, ticket_number: int, summary_text: str, **kwargs) -> Summary:
+        """Update existing summary or create new one (upsert operation)."""
+        with get_cache_db_session_context() as db:
+            # Check if summary already exists
+            existing = db.query(Summary).filter(
+                and_(
+                    Summary.member_id == member_id,
+                    Summary.ticket_number == ticket_number
+                )
+            ).first()
+            
+            if existing:
+                # Update existing summary
+                existing.summary_text = summary_text
+                existing.updated_at = datetime.utcnow()
+                
+                # Update other fields if provided
+                for key, value in kwargs.items():
+                    if hasattr(existing, key):
+                        setattr(existing, key, value)
+                
+                db.flush()
+                db.refresh(existing)
+                return detach_from_session(db, existing)
+            else:
+                # Create new summary
+                summary_data = {
+                    'member_id': member_id,
+                    'ticket_number': ticket_number,
+                    'summary_text': summary_text,
+                    **kwargs
+                }
+                instance = Summary(**summary_data)
+                db.add(instance)
+                db.flush()
+                db.refresh(instance)
+                return detach_from_session(db, instance)
 
 
 class HistoricalAnalysisRepository(BaseRepository):
@@ -174,6 +212,38 @@ class HistoricalAnalysisRepository(BaseRepository):
                 HistoricalAnalysis.processing_status == status
             ).order_by(HistoricalAnalysis.created_at).limit(limit).all()
             return detach_from_session(db, instances)
+    
+    def delete_member_analyses(self, member_id: str) -> int:
+        """Delete all historical analyses for a member (cascade deletes assessment analyses)."""
+        with get_cache_db_session_context() as db:
+            deleted_count = db.query(HistoricalAnalysis).filter(
+                HistoricalAnalysis.member_id == member_id
+            ).delete()
+            db.flush()
+            return deleted_count
+    
+    def upsert_analysis(self, member_id: str, overall_analysis: str, tickets_analyzed: List[int], **kwargs) -> HistoricalAnalysis:
+        """Delete existing analyses and create new one (upsert operation for historical analysis)."""
+        with get_cache_db_session_context() as db:
+            # Delete all existing analyses for this member
+            # This cascades to delete related assessment_analyses
+            db.query(HistoricalAnalysis).filter(
+                HistoricalAnalysis.member_id == member_id
+            ).delete()
+            
+            # Create new analysis
+            analysis_data = {
+                'member_id': member_id,
+                'overall_analysis': overall_analysis,
+                'tickets_analyzed': tickets_analyzed,
+                'total_tickets': len(tickets_analyzed),
+                **kwargs
+            }
+            instance = HistoricalAnalysis(**analysis_data)
+            db.add(instance)
+            db.flush()
+            db.refresh(instance)
+            return detach_from_session(db, instance)
 
 
 class AssessmentAnalysisRepository(BaseRepository):

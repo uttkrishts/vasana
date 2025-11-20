@@ -28,7 +28,7 @@ class HealthSummaryOrchestrator:
             self.supervisor = build_supervisor()
         return self.supervisor
     
-    def generate_summary(self, ticket_number: int, member_id: str = None) -> str:
+    def generate_summary(self, ticket_number: int, member_id: str = None, force_generate: bool = False) -> str:
         """
         Generate a health summary for a ticket number.
         Checks database cache first, generates new summary if not found.
@@ -63,10 +63,11 @@ class HealthSummaryOrchestrator:
         source_hash = hashlib.sha256(str(raw_data).encode()).hexdigest()
         
         # Check if cached summary exists and is up-to-date
-        existing_summary = db_integration_service.summary_service.get_summary(member_id, ticket_number)
-        if existing_summary and existing_summary.source_data_hash == source_hash:
-            logger.info(f"✅ Found cached summary for ticket {ticket_number} (member: {member_id})")
-            return existing_summary.summary_text
+        if not force_generate:
+            existing_summary = db_integration_service.summary_service.get_summary(member_id, ticket_number)
+            if existing_summary and existing_summary.source_data_hash == source_hash:
+                logger.info(f"✅ Found cached summary for ticket {ticket_number} (member: {member_id})")
+                return existing_summary.summary_text
         
         logger.info("No cached summary found or data has changed. Generating new summary...")
         
