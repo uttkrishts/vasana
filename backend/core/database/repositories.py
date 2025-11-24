@@ -330,7 +330,7 @@ class ChatRepository(BaseRepository):
                 ChatConversation.id == conversation_id
             ).first()
             if conversation:
-                conversation.last_message_at = datetime.utcnow()
+                conversation.last_message_at = datetime.now()
             
             db.flush()
             db.refresh(message)
@@ -343,6 +343,7 @@ class ChatRepository(BaseRepository):
             conversation = db.query(ChatConversation).filter(
                 and_(
                     ChatConversation.member_id == member_id,
+                    ChatConversation.session_id == session_id,
                     ChatConversation.is_active
                 )
             ).order_by(desc(ChatConversation.last_message_at)).first()

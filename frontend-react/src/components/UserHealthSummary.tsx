@@ -203,7 +203,7 @@ export default function UserHealthSummary() {
     })
 
     try {
-      const jobResponse = await api.submitHistoricalJob(userId.trim())
+      const jobResponse = await api.submitHistoricalJob(userId.trim(), true)
       setHistoricalJobId(jobResponse.job_id)
       setIsGeneratingHistorical(true)
       setValidationMessage({ type: 'info', text: 'Job submitted. Regenerating...' })

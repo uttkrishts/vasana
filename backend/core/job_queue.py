@@ -46,7 +46,7 @@ def enqueue_summary_job(ticket_number: int) -> str:
     return job.id
 
 
-def enqueue_historical_job(user_id: str, latest_summary: Optional[str] = None) -> str:
+def enqueue_historical_job(user_id: str, force_regenerate: bool,latest_summary: Optional[str] = None) -> str:
     """
     Enqueue a historical analysis job.
     
@@ -62,6 +62,7 @@ def enqueue_historical_job(user_id: str, latest_summary: Optional[str] = None) -
     job = historical_queue.enqueue(
         generate_historical_task,
         user_id,
+        force_regenerate,
         latest_summary,
         job_timeout='1h',  # 1 hour timeout
         result_ttl=86400,  # Keep result for 24 hours

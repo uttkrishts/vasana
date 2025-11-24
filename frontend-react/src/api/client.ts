@@ -241,13 +241,13 @@ export const api = {
     return response.json()
   },
 
-  async submitHistoricalJob(userId: string): Promise<JobResponse> {
+  async submitHistoricalJob(userId: string,forceRegenerate: boolean = false): Promise<JobResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/users/historical/generate-async`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ user_id: userId }),
+      body: JSON.stringify({ user_id: userId ,force_regenerate: forceRegenerate}),
     })
 
     if (!response.ok) {

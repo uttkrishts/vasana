@@ -49,7 +49,7 @@ def generate_summary_task(ticket_number: int) -> Dict[str, Any]:
         raise
 
 
-def generate_historical_task(user_id: str, latest_summary: Optional[str] = None) -> Dict[str, Any]:
+def generate_historical_task(user_id: str, force_regenerate: bool, latest_summary: Optional[str] = None) -> Dict[str, Any]:
     """
     Worker task to generate historical analysis.
     
@@ -90,7 +90,7 @@ def generate_historical_task(user_id: str, latest_summary: Optional[str] = None)
         if not latest_summary:
             update_job_progress(job, 10, "📝 Generating latest summary...")
             orchestrator = get_orchestrator()
-            latest_summary = orchestrator.generate_summary(latest_ticket)
+            latest_summary = orchestrator.generate_summary(latest_ticket,force_generate=force_regenerate)
         
         # Generate historical analysis
         if len(tickets) > 1:

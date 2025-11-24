@@ -172,7 +172,7 @@ class HealthSummaryChatAgent:
         # Get system prompt from templates
         self.system_prompt = PROMPTS["chat_agent"]
     
-    def chat(self, user_message: str, summary_context: str, ticket_number: int, conversation_history: List[Dict[str, str]] = None) -> str:
+    def chat(self, user_message: str, summary_context: str, historical_analysis: str, conversation_history: List[Dict[str, str]] = None) -> str:
         """
         Process a chat message and return a response with data retrieval capabilities.
         
@@ -195,9 +195,13 @@ class HealthSummaryChatAgent:
             # Build context message with system prompt and summary
             context_message = f"""{self.system_prompt}
 
-Here is the clinical summary for ticket {ticket_number}:
+Here is the clinical summary for context:
 
 {summary_context}
+
+Here is the historical analysis for context:
+
+{historical_analysis}
 
 You can retrieve additional detailed data using the available tools if needed to answer the user's question."""
             
@@ -213,11 +217,11 @@ You can retrieve additional detailed data using the available tools if needed to
                         messages.append(AIMessage(content=msg["content"]))
             
             # Add current user message with ticket context
-            current_message = f"[Ticket: {ticket_number}] {user_message}"
+            current_message = f"{user_message}"
             messages.append(HumanMessage(content=current_message))
             
             # Get response from ReAct agent
-            logger.info(f"Processing chat message for ticket {ticket_number} with {len(messages)} messages in context")
+            logger.info(f"Processing chat message with {len(messages)} messages in context")
             
             # Run agent
             result = agent.invoke({"messages": messages})

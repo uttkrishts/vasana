@@ -3,12 +3,12 @@
 import logging
 from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel, Field
 from backend.core.orchestrator import get_orchestrator
 from backend.core.chat import get_chat_agent
-from backend.core.services import get_s3_service, get_user_service, get_historical_analysis_service
+from backend.core.services import get_user_service, get_historical_analysis_service
 from backend.core.data import fetch_ticket_data
+from backend.core.services.database_service import db_integration_service
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +61,7 @@ class UserChatRequest(BaseModel):
     """Request model for user-based chat interaction."""
     user_id: str = Field(description="User/Patient ID")
     message: str = Field(description="User message/question")
-    context: str = Field(default="", description="Previous summary context")
-    conversation_history: List[ChatMessage] = Field(default=[], description="Previous conversation messages")
+    session_id: Optional[str] = Field(default=None, description="Optional session ID for conversation tracking")
 
 
 @router.get("/users/{user_id}/validate")
@@ -141,44 +140,58 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
     try:
         logger.info(f"Processing user chat request for user {request.user_id}")
         
-        if not request.context:
+        # Fetch context summary + historical analysis from DB (by convo's context ids)
+        summary = db_integration_service.summary_service.get_latest_summary(request.user_id)
+        historical = db_integration_service.historical_service.get_latest_analysis(request.user_id)
+
+        if not summary or not historical:
             raise HTTPException(
-                status_code=400, 
-                detail="Context (summary) is required for chat functionality"
+                status_code=400,
+                detail="Summary and historical context missing"
             )
-        
-        # Get chat agent
+
+        # Get/create active conversation (now including session_id)
+        conversation = db_integration_service.chat_service.get_or_create_conversation(
+            member_id=request.user_id,
+            session_id=request.session_id,
+            context_summary_id=summary.id,
+            context_historical_id=historical.id
+        )
+
+        # Convert DB messages into role/content format for LLM
+        history_messages = []
+        db_messages = db_integration_service.chat_service.get_conversation_history(conversation.id)
+        for msg in db_messages:
+            history_messages.append({
+                "role": msg.role,
+                "content": msg.content
+            })
+
+        # Save incoming user message first
+        db_integration_service.chat_service.add_message(
+            conversation_id=conversation.id,
+            role="user",
+            content=request.message
+        )
+
+        # Send to chat agent — ticket_number intentionally omitted (passed as None)
         chat_agent = get_chat_agent()
-        
-        # Convert conversation history to dict format
-        history = [msg.model_dump() for msg in request.conversation_history] if request.conversation_history else []
-        
-        # For user-based chat, we need to get the latest ticket number for data retrieval
-        # Get user service to find the latest ticket
-        user_service = get_user_service()
-        tickets = user_service.get_user_tickets(request.user_id)
-        
-        if not tickets:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No tickets found for user {request.user_id}"
-            )
-        
-        # Extract ticket numbers and use the latest one for data retrieval context
-        # tickets is a list of dicts with 'ticket_number' and 'ticket_date' keys
-        ticket_numbers = [ticket['ticket_number'] for ticket in tickets]
-        latest_ticket = max(ticket_numbers)
-        
-        # Get response from chat agent with data retrieval capabilities
         response = chat_agent.chat(
             user_message=request.message,
-            summary_context=request.context,
-            ticket_number=latest_ticket,
-            conversation_history=history
+            summary_context=summary.summary_text,
+            historical_analysis=historical.overall_analysis,
+            conversation_history=history_messages
         )
-        
+
+        # Save assistant response
+        db_integration_service.chat_service.add_message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=response
+        )
+
         return {
-            "user_id": request.user_id,
+            "session_id": request.session_id,
             "response": response,
             "status": "success"
         }
@@ -321,7 +334,7 @@ async def generate_historical_async(request: UserSummaryRequest) -> JobResponse:
         from backend.core.job_queue import enqueue_historical_job
         
         logger.info(f"Submitting historical analysis job for user {request.user_id}")
-        job_id = enqueue_historical_job(request.user_id)
+        job_id = enqueue_historical_job(request.user_id, request.force_regenerate)
         
         return JobResponse(
             job_id=job_id,
