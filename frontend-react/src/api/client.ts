@@ -3,6 +3,9 @@ const API_BASE = '/api/v1'
 // Default timeout: 1 hour (3600000 ms)
 const DEFAULT_TIMEOUT = 3600000
 
+// Import session utilities
+import { getSessionId } from '../utils/session'
+
 /**
  * Fetch with timeout support
  * @param url - URL to fetch
@@ -138,6 +141,7 @@ export const api = {
         message,
         context,
         conversation_history: conversationHistory,
+        session_id: getSessionId(), // Auto-generated UUID stored in sessionStorage
       }),
     })
 
@@ -265,3 +269,7 @@ export const api = {
     return response.json()
   },
 }
+
+// Export session utilities for external use
+export { getSessionId, clearSessionId, refreshSessionId } from '../utils/session'
+
