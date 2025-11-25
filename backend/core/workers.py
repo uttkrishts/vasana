@@ -90,7 +90,7 @@ def generate_historical_task(user_id: str, force_regenerate: bool, latest_summar
         if not latest_summary:
             update_job_progress(job, 10, "📝 Generating latest summary...")
             orchestrator = get_orchestrator()
-            latest_summary = orchestrator.generate_summary(latest_ticket,force_generate=force_regenerate)
+            latest_summary = orchestrator.generate_summary(latest_ticket, user_id, force_generate=force_regenerate)
         
         # Generate historical analysis
         if len(tickets) > 1:
@@ -98,8 +98,10 @@ def generate_historical_task(user_id: str, force_regenerate: bool, latest_summar
             
             analysis_service = get_historical_analysis_service()
             result = analysis_service.analyze_historical_trends(
+                member_id=user_id,
                 tickets=tickets,
-                latest_summary=latest_summary
+                latest_summary=latest_summary,
+                force_regenerate=force_regenerate
             )
             
             update_job_progress(job, 100, "✅ Historical analysis complete")

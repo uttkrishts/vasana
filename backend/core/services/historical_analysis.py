@@ -37,6 +37,7 @@ class HistoricalAnalysisService:
         tickets: List[Dict[str, Any]], 
         latest_summary: str,
         member_id: str = None,
+        force_regenerate: bool = False,
         latest_ticket_data: Dict[str, Any] = None
     ) -> Dict[str, Any]:
         """
@@ -83,23 +84,24 @@ class HistoricalAnalysisService:
         tickets_analyzed = [t['ticket_number'] for t in tickets[:5]]
         cache_key = f"{member_id}_{sorted(tickets_analyzed)}_{hashlib.sha256(latest_summary.encode()).hexdigest()[:16]}"
         
-        existing_analysis = db_integration_service.historical_service.get_latest_analysis(member_id)
-        if existing_analysis and set(existing_analysis.tickets_analyzed) == set(tickets_analyzed):
-            logger.info(f"✅ Found cached historical analysis for member {member_id}")
-            # Get assessment analyses
-            _, assessment_analyses = db_integration_service.historical_service.get_analysis_with_assessments(existing_analysis.id)
-            
-            return {
-                'overall_analysis': existing_analysis.overall_analysis,
-                'assessment_analyses': [
-                    {
-                        'assessment_type': aa.assessment_type,
-                        'assessment_name': aa.assessment_name,
-                        'analysis': aa.analysis_text,
-                        'ticket_count': aa.ticket_count
-                    } for aa in assessment_analyses
-                ]
-            }
+        if not force_regenerate:
+            existing_analysis = db_integration_service.historical_service.get_latest_analysis(member_id)
+            if existing_analysis and set(existing_analysis.tickets_analyzed) == set(tickets_analyzed):
+                logger.info(f"✅ Found cached historical analysis for member {member_id}")
+                # Get assessment analyses
+                _, assessment_analyses = db_integration_service.historical_service.get_analysis_with_assessments(existing_analysis.id)
+                
+                return {
+                    'overall_analysis': existing_analysis.overall_analysis,
+                    'assessment_analyses': [
+                        {
+                            'assessment_type': aa.assessment_type,
+                            'assessment_name': aa.assessment_name,
+                            'analysis': aa.analysis_text,
+                            'ticket_count': aa.ticket_count
+                        } for aa in assessment_analyses
+                    ]
+                }
         
         logger.info("No cached analysis found or tickets have changed. Generating new analysis...")
         

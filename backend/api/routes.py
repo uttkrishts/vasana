@@ -144,7 +144,7 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
         summary = db_integration_service.summary_service.get_latest_summary(request.user_id)
         historical = db_integration_service.historical_service.get_latest_analysis(request.user_id)
 
-        if not summary or not historical:
+        if not summary and not historical:
             raise HTTPException(
                 status_code=400,
                 detail="Summary and historical context missing"
@@ -154,8 +154,8 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
         conversation = db_integration_service.chat_service.get_or_create_conversation(
             member_id=request.user_id,
             session_id=request.session_id,
-            context_summary_id=summary.id,
-            context_historical_id=historical.id
+            context_summary_id=summary.id if summary else None,
+            context_historical_id=historical.id if historical else None
         )
 
         # Convert DB messages into role/content format for LLM
@@ -178,8 +178,8 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
         chat_agent = get_chat_agent()
         response = chat_agent.chat(
             user_message=request.message,
-            summary_context=summary.summary_text,
-            historical_analysis=historical.overall_analysis,
+            summary_context=summary.summary_text if summary else "",
+            historical_analysis=historical.overall_analysis if historical else "",
             conversation_history=history_messages
         )
 

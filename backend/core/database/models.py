@@ -9,7 +9,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from sqlalchemy.sql import func
 from .base import Base
-
+import uuid
+from sqlalchemy.dialects.postgresql import UUID
 
 
 class Summary(Base):
@@ -137,7 +138,7 @@ class ChatConversation(Base):
     """
     __tablename__ = "chat_conversations"
     
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     member_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     
     # Conversation metadata
@@ -146,7 +147,7 @@ class ChatConversation(Base):
     context_historical_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("historical_analyses.id"), nullable=True)
     
     # Session info
-    session_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True),default=uuid.uuid4, nullable=False, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     
     # Timestamps
@@ -174,8 +175,8 @@ class ChatMessage(Base):
     """
     __tablename__ = "chat_messages"
     
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    conversation_id: Mapped[int] = mapped_column(Integer, ForeignKey("chat_conversations.id"), nullable=False)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("chat_conversations.id"), nullable=False)
     
     # Message content
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # 'user' or 'assistant'

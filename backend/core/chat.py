@@ -193,18 +193,18 @@ class HealthSummaryChatAgent:
             )
             
             # Build context message with system prompt and summary
-            context_message = f"""{self.system_prompt}
+            # Build dynamic context
+            context_message = self.system_prompt
 
-Here is the clinical summary for context:
+            if summary_context:
+                context_message += f"\n\nHere is the clinical summary:\n{summary_context}"
 
-{summary_context}
+            if historical_analysis:
+                context_message += f"\n\nHere is the historical analysis:\n{historical_analysis}"
 
-Here is the historical analysis for context:
-
-{historical_analysis}
-
-You can retrieve additional detailed data using the available tools if needed to answer the user's question."""
-            
+            context_message += (
+                "\n\nYou can retrieve additional detailed data using the available tools if needed to answer the user's question."
+            )
             # Build message history starting with system context
             messages = [SystemMessage(content=context_message)]
             
