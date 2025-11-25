@@ -2,6 +2,7 @@
 Historical health data analysis service for tracking health changes over time.
 """
 
+import sys
 import logging
 import time
 import hashlib
@@ -15,7 +16,7 @@ from backend.core.prompts.templates import (
     HISTORICAL_OVERALL_ANALYSIS_PROMPT
 )
 from backend.core.services.database_service import db_integration_service
-
+from backend.core.agents.summary_store import get_summary_store
 logger = logging.getLogger(__name__)
 
 
@@ -507,6 +508,137 @@ class HistoricalAnalysisService:
         
         return grouped
     
+    def _analyze_lab_reports_historical(self, lab_docs: List[Dict[str, Any]]) -> str:
+        """
+        Analyze multiple lab report PDFs for historical trends.
+        Uploads PDFs to OpenAI Assistants and requests longitudinal analysis.
+        
+        Args:
+            lab_docs: List of dicts with ticket_number, date, content_ref, file_name
+            
+        Returns:
+            Longitudinal trend analysis text
+        """
+        from openai import OpenAI
+        import io
+        
+        
+        openai_client = OpenAI(api_key=settings.openai.api_key)
+        store = get_summary_store()
+        
+        # Upload all PDFs to OpenAI
+        uploaded_files = []
+        for doc in lab_docs:
+            try:
+                content_ref = doc.get('content_ref')
+                if not content_ref:
+                    logger.warning(f"No content_ref for {doc.get('file_name')}")
+                    continue
+                
+                pdf_content = store.resolve(content_ref)
+                if not pdf_content or not isinstance(pdf_content, bytes):
+                    logger.warning(f"Could not resolve PDF for {doc.get('file_name')}")
+                    continue
+                
+                # Upload to OpenAI
+                filename = doc.get('file_name', 'lab_report.pdf')
+                
+                pdf_file = io.BytesIO(pdf_content)
+                pdf_file.name = filename
+                
+                file_response = openai_client.files.create(
+                    file=pdf_file,
+                    purpose='assistants'
+                )
+                
+                uploaded_files.append({
+                    'file_id': file_response.id,
+                    'filename': filename,
+                    'ticket': doc.get('ticket_number'),
+                    'date': doc.get('date', 'Unknown')
+                })
+                
+            except Exception as e:
+                logger.error(f"Error uploading {doc.get('file_name')}: {e}")
+        
+        if not uploaded_files:
+            return "No laboratory reports available for historical analysis."
+        
+        
+        # Create assistant for historical trend analysis
+        try:
+            
+            # Import prompt for historical lab analysis
+            from backend.core.prompts.templates import HISTORICAL_LAB_ANALYSIS_PROMPT
+            
+            assistant = openai_client.beta.assistants.create(
+                name="Lab Historical Trend Analyzer",
+                instructions=HISTORICAL_LAB_ANALYSIS_PROMPT,
+                model="gpt-4.1",
+                tools=[{"type": "file_search"}],
+                temperature=settings.openai.temperature_worker
+            )
+            
+            # Create thread
+            thread = openai_client.beta.threads.create()
+            
+            # Build file list for prompt
+            file_list = "\n".join([
+                f"- {f['filename']} (Ticket {f['ticket']}, Date: {f['date']})"
+                for f in uploaded_files
+            ])
+            
+            # Add message with all file attachments
+            openai_client.beta.threads.messages.create(
+                thread_id=thread.id,
+                role="user",
+                content=f"""Analyze these laboratory reports for longitudinal trends across multiple visits:
+
+{file_list}
+
+Provide a comprehensive trend analysis showing how lab values have changed over time, identifying improving, worsening, or stable trends.""",
+                attachments=[
+                    {"file_id": f['file_id'], "tools": [{"type": "file_search"}]}
+                    for f in uploaded_files
+                ]
+            )
+            
+            # Run and wait for completion
+            run = openai_client.beta.threads.runs.create_and_poll(
+                thread_id=thread.id,
+                assistant_id=assistant.id
+            )
+            
+            if run.status == 'completed':
+                
+                # Get analysis result
+                messages = openai_client.beta.threads.messages.list(
+                    thread_id=thread.id,
+                    order="desc",
+                    limit=1
+                )
+                
+                analysis_text = ""
+                for message in messages.data:
+                    if message.role == "assistant":
+                        for content_block in message.content:
+                            if hasattr(content_block, 'text'):
+                                analysis_text += content_block.text.value
+                
+                # Cleanup assistant
+                try:
+                    openai_client.beta.assistants.delete(assistant.id)
+                except Exception:
+                    pass
+                
+                return analysis_text
+            else:
+                return f"Failed to analyze historical lab trends (status: {run.status})"
+                
+        except Exception as e:
+            logger.error(f"Error in historical lab analysis: {e}")
+            return f"Error analyzing historical lab trends: {str(e)}"
+    
     def _analyze_assessment_type(
         self,
         assessment_type: str,
@@ -523,13 +655,36 @@ class HistoricalAnalysisService:
             Analysis text for this assessment type
         """
         # Get system prompt from templates
+        summary_store = get_summary_store()
+
         system_prompt = HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type)
-        
-        # Format assessment data
-        data_text = "\n\n".join([
-            f"**Ticket {item['ticket_number']} ({item['date']})**\n{self._format_assessment_data(item['data'])}"
-            for item in assessment_data
-        ])
+        if assessment_type == 'lab_reports':
+            
+            # Collect all lab PDF documents from assessment_data
+            all_lab_docs = []
+            for item in assessment_data:
+                ticket_num = item['ticket_number']
+                ticket_date = item.get('date', 'Unknown')
+                
+                # item['data'] is a list of lab report documents
+                for lab_doc in item.get('data', []):
+                    all_lab_docs.append({
+                        'ticket_number': ticket_num,
+                        'date': ticket_date,
+                        'content_ref': lab_doc.get('content_ref'),
+                        'file_name': lab_doc.get('file_name', 'lab_report.pdf')
+                    })
+            
+            
+            # Analyze all lab PDFs for historical trends using OpenAI Assistants
+            data_text = self._analyze_lab_reports_historical(all_lab_docs)
+
+        else:
+            # Format assessment data
+            data_text = "\n\n".join([
+                f"**Ticket {item['ticket_number']} ({item['date']})**\n{self._format_assessment_data(item['data'])}"
+                for item in assessment_data
+            ])
         
         user_prompt = f"""Analyze the following {assessment_type} data across {len(assessment_data)} visits:
 
@@ -582,14 +737,16 @@ Provide a concise longitudinal analysis."""
             formatted = []
             for idx, item in enumerate(data, 1):
                 if isinstance(item, dict):
-                    formatted.append(f"  Item {idx}:")
+                    formatted.append(f"  Report {idx}:")
                     for key, value in item.items():
                         if isinstance(value, dict):
                             formatted.append(f"    {key}: {json.dumps(value, indent=4)}")
+                        elif isinstance(value, list):
+                            formatted.append(f"    {key}: {', '.join(str(v) for v in value) if value else 'None'}")
                         else:
                             formatted.append(f"    {key}: {value}")
                 else:
-                    formatted.append(f"  Item {idx}: {item}")
+                    formatted.append(f"  Report {idx}: {item}")
             return "\n".join(formatted)
         
         else:
