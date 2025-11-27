@@ -319,6 +319,34 @@ class DataIngestionPipeline:
             logger.exception(f"❌ Error during data ingestion for ticket {ticket_number}")
             raise
 
+    def fetch_vasana_type(self, conn, user_id: int) -> Optional[str]:
+        """
+        Fetch the Vasana type for a given user ID.
+        
+        Args:
+            conn: Database connection
+            user_id: User ID to fetch Vasana type for
+            
+        Returns:
+            Vasana type as a string, or None if not found
+        """
+        s = self.schema
+        sql = f"""
+            SELECT result
+            FROM {s}.user_assessment_results
+            WHERE user_id = %s and assessment_id = 1
+            LIMIT 1;
+        """
+        
+        logger.info(f"[vasana_type] Fetching Vasana type for user ID {user_id}...")
+        results = self.fetch_dict(conn, sql, (user_id,))
+        if results:
+            vasana_type = results[0].get("result")
+            logger.info(f"[vasana_type] Found Vasana type: {vasana_type}")
+            return vasana_type
+        
+        logger.warning(f"[vasana_type] No Vasana type found for user ID {user_id}")
+        return None
 
 # Convenience function for quick data retrieval
 def fetch_ticket_data(ticket_number: int, schema: str = None) -> Dict[str, Any]:
@@ -334,3 +362,22 @@ def fetch_ticket_data(ticket_number: int, schema: str = None) -> Dict[str, Any]:
     """
     pipeline = DataIngestionPipeline(schema=schema)
     return pipeline.ingest_ticket_data(ticket_number)
+
+def fetch_vasana_type(user_id: int, schema: str = None) -> Optional[str]:
+    """
+    Convenience function to fetch Vasana type for a user.
+    
+    Args:
+        user_id: User ID to fetch Vasana type for
+        schema: Optional database schema (defaults to settings)
+        
+    Returns:
+        Vasana type as a string, or None if not found
+    """
+    pipeline = DataIngestionPipeline(schema=schema)
+    try:
+        with pipeline.get_connection() as conn:
+            return pipeline.fetch_vasana_type(conn, user_id)
+    except Exception as e:
+        logger.error(f"❌ Error fetching Vasana type for user ID {user_id}: {e}")
+        return None

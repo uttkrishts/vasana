@@ -2,7 +2,7 @@
 
 import logging
 import json
-from typing import List, Dict
+from typing import List, Dict, Optional
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langchain_core.tools import tool
@@ -147,6 +147,47 @@ def get_all_assessment_data(ticket_number: int) -> str:
         return f"Error retrieving assessment data: {str(e)}"
 
 
+@tool
+def search_vector_store(query: str, filename: Optional[str] = None, top_k: Optional[int] = 10) -> str:
+    """
+    Search the vector store for vasana types information using a natural language query.
+
+    Args:
+        query: The user search query.
+        top_k: Number of top results to return (default = 5).
+        filename: Optional filename to filter search results (Only use filename if sure about filename.).
+
+    Returns:
+        JSON string with search results (filename and text snippet).
+    """
+    try:
+        from backend.core.services.retriever_service import VectorStore
+
+        logger.info(f"Searching vector store for query: {query} with top_k={top_k} and filename={filename}")
+        # Run similarity search
+        store = VectorStore()
+
+        if filename:
+            results = store.filter(query=query, filter_dict={"filename": filename})
+        else:
+            results = store.search(query=query, k=top_k)
+
+        formatted = []
+        for r in results:
+            formatted.append({
+                "filename": r[0].metadata["filename"] if "filename" in r[0].metadata else "unknown",
+                "score": float(r[1]),
+                "chunk": r[0].page_content  
+            })
+        return json.dumps(formatted, ensure_ascii=False, indent=2)
+
+    except Exception as e:
+        logger.error(f"Vector search failed: {e}")
+        return json.dumps({
+            "error": f"Vector search failed: {str(e)}"
+        })
+
+
 class HealthSummaryChatAgent:
     """Chat agent for answering questions about health summaries with data retrieval capabilities."""
     
@@ -166,13 +207,14 @@ class HealthSummaryChatAgent:
             get_lab_results,
             get_cpet_data,
             get_imaging_data,
-            get_all_assessment_data
+            get_all_assessment_data,
+            search_vector_store
         ]
         
         # Get system prompt from templates
         self.system_prompt = PROMPTS["chat_agent"]
     
-    def chat(self, user_message: str, summary_context: str, historical_analysis: str, conversation_history: List[Dict[str, str]] = None) -> str:
+    def chat(self, user_message: str, summary_context: str, historical_analysis: str, conversation_history: List[Dict[str, str]] = None, vasana_type: str = None) -> str:
         """
         Process a chat message and return a response with data retrieval capabilities.
         
@@ -181,6 +223,7 @@ class HealthSummaryChatAgent:
             summary_context: The generated clinical summary
             ticket_number: Patient ticket number for data retrieval
             conversation_history: Previous messages in the conversation
+            vasana_type: Optional vasana type of the member
             
         Returns:
             Assistant's response
@@ -201,6 +244,9 @@ class HealthSummaryChatAgent:
 
             if historical_analysis:
                 context_message += f"\n\nHere is the historical analysis:\n{historical_analysis}"
+
+            if vasana_type:
+                context_message += f"\n\nThe vasana type for this member is: {vasana_type} . Use this information to better tailor your responses."
 
             context_message += (
                 "\n\nYou can retrieve additional detailed data using the available tools if needed to answer the user's question."

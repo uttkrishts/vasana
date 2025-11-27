@@ -2,13 +2,14 @@
 
 import logging
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 from backend.core.orchestrator import get_orchestrator
 from backend.core.chat import get_chat_agent
-from backend.core.services import get_user_service, get_historical_analysis_service
-from backend.core.data import fetch_ticket_data
+from backend.core.services import get_user_service
 from backend.core.services.database_service import db_integration_service
+from backend.core.services.pdf_extractor import PDFExtractor
+from backend.core.services.retriever_service import VectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,10 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
                 status_code=400,
                 detail="Summary and historical context missing"
             )
+        
+        from backend.core.data.ingestion import fetch_vasana_type
+        vasana_type = fetch_vasana_type(request.user_id)
+        logger.info(f"Vasana type for user {request.user_id}: {vasana_type}")
 
         # Get/create active conversation (now including session_id)
         conversation = db_integration_service.chat_service.get_or_create_conversation(
@@ -180,7 +185,8 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
             user_message=request.message,
             summary_context=summary.summary_text if summary else "",
             historical_analysis=historical.overall_analysis if historical else "",
-            conversation_history=history_messages
+            conversation_history=history_messages,
+            vasana_type=vasana_type,
         )
 
         # Save assistant response
@@ -376,3 +382,99 @@ async def get_job_status_endpoint(job_id: str) -> JobStatusResponse:
     except Exception as e:
         logger.exception(f"Error getting status for job {job_id}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
+# VECTOR STORE
+# ============================================================================
+extractor = PDFExtractor()
+store = VectorStore()
+
+@router.post("/vector-store/upload/")
+async def upload_document(files: List[UploadFile] = File(...)):
+    responses = []
+    for file in files:
+        try:
+            filename = file.filename.lower()
+            file_bytes = await file.read()
+            
+            # --- 1. PDF CHECK ONLY ---
+            if filename.endswith(".pdf"):
+                # Use your PDF extractor
+                result = extractor.extract_from_bytes(file_bytes, filename=file.filename)
+                text = result.markdown_text or result.original_text
+
+            else:
+                # --- 2. EVERYTHING ELSE = TREAT AS TEXT ---
+                try:
+                    text = file_bytes.decode("utf-8", errors="replace")
+                except Exception:
+                    responses.append({
+                        "filename": file.filename,
+                        "status": "failed",
+                        "reason": "File is not valid text (unable to decode UTF-8)"
+                    })
+                    continue
+
+            metadata = {"filename": file.filename}
+
+            result = store.add_document(text=text, metadata=metadata)
+
+            responses.append({
+                "filename": file.filename,
+                "status": "success",
+                "chunks_added": result["added_chunks"],
+                "metadata": metadata
+            })
+
+        except Exception as e:
+            responses.append({
+                "filename": file.filename,
+                "status": "error",
+                "reason": str(e)
+            })
+        
+    return {
+        "total_files": len(files),
+        "processed": len(responses),
+        "results": responses
+    }
+
+@router.get("/vector-store/search")
+async def search_vector_store(
+    query: str,
+    k: int = 3,
+    filter: Optional[str] = None
+):
+    try:
+        filter_dict: Dict = {}
+
+        # Parse filter JSON if provided
+        if filter:
+            import json
+            try:
+                filter_dict = json.loads(filter)
+            except json.JSONDecodeError:
+                raise HTTPException(status_code=400, detail="Invalid filter JSON")
+
+        # Decide search mode
+        if filter_dict:
+            results = store.filter(query=query, filter_dict=filter_dict)
+        else:
+            results = store.search(query=query, k=k)
+
+        return {
+            "status": "success",
+            "results": [
+                {
+                    "text": r.page_content,
+                    "metadata": r.metadata,
+                    "similarity_score": float(r.score)
+                }
+                for r in results
+            ]
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
