@@ -212,6 +212,7 @@ class ChatService:
             raise
     
     def add_message(self, conversation_id: int, role: str, content: str, 
+                   input_tokens: int = None, output_tokens: int = None, 
                    model_used: str = None, processing_time_ms: int = None) -> ChatMessage:
         """Add a message to a conversation."""
         try:
@@ -219,6 +220,8 @@ class ChatService:
                 conversation_id=conversation_id,
                 role=role,
                 content=content,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
                 model_used=model_used,
                 processing_time_ms=processing_time_ms
             )

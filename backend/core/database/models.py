@@ -184,7 +184,8 @@ class ChatMessage(Base):
     message_type: Mapped[str] = mapped_column(String(50), default="text")  # text, system, error
     
     # Message metadata
-    token_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     processing_time_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     model_used: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     

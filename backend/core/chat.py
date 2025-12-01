@@ -6,6 +6,7 @@ from typing import List, Dict, Optional
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langchain_core.tools import tool
+from langchain_community.callbacks import get_openai_callback
 from langgraph.prebuilt import create_react_agent
 from backend.config.settings import settings
 from backend.core.data import fetch_ticket_data, format_ticket_data
@@ -226,8 +227,16 @@ class HealthSummaryChatAgent:
             vasana_type: Optional vasana type of the member
             
         Returns:
-            Assistant's response
+            Dict with:
+            - response: Assistant's response string
+            - token_usage: Dict with 'input_tokens', 'output_tokens', 'total_tokens', 'total_cost'
+            - processing_time_ms: Processing time in milliseconds
+            - model_used: Name of the model used
         """
+        import time
+        
+        start_time = time.time()
+        
         try:
             # Create ReAct agent with tools (no state_modifier parameter)
             agent = create_react_agent(
@@ -266,21 +275,44 @@ class HealthSummaryChatAgent:
             current_message = f"{user_message}"
             messages.append(HumanMessage(content=current_message))
             
-            # Get response from ReAct agent
+            # Get response from ReAct agent with token tracking
             logger.info(f"Processing chat message with {len(messages)} messages in context")
             
-            # Run agent
-            result = agent.invoke({"messages": messages})
+            # Run agent with callback for token tracking
+            with get_openai_callback() as cb:
+                result = agent.invoke({"messages": messages})
+                
+                # Extract token usage
+                token_usage = {
+                    "input_tokens": cb.prompt_tokens,
+                    "output_tokens": cb.completion_tokens,
+                    "total_tokens": cb.total_tokens,
+                    "total_cost": cb.total_cost
+                }
+                
+                logger.info(f"Token usage: {token_usage}")
             
             # Extract final response
+            response_text = ""
             if "messages" in result and result["messages"]:
                 last_message = result["messages"][-1]
                 if hasattr(last_message, 'content'):
-                    return last_message.content
+                    response_text = last_message.content
                 elif isinstance(last_message, dict):
-                    return last_message.get("content", "")
+                    response_text = last_message.get("content", "")
             
-            return "I apologize, but I couldn't generate a response. Please try again."
+            if not response_text:
+                response_text = "I apologize, but I couldn't generate a response. Please try again."
+            
+            # Calculate processing time in milliseconds
+            processing_time_ms = int((time.time() - start_time) * 1000)
+            
+            return {
+                "response": response_text,
+                "token_usage": token_usage,
+                "processing_time_ms": processing_time_ms,
+                "model_used": self.model.model_name
+            }
             
         except Exception:
             logger.exception("Error processing chat message")

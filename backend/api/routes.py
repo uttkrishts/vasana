@@ -181,7 +181,7 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
 
         # Send to chat agent — ticket_number intentionally omitted (passed as None)
         chat_agent = get_chat_agent()
-        response = chat_agent.chat(
+        result = chat_agent.chat(
             user_message=request.message,
             summary_context=summary.summary_text if summary else "",
             historical_analysis=historical.overall_analysis if historical else "",
@@ -189,16 +189,29 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
             vasana_type=vasana_type,
         )
 
-        # Save assistant response
+        # Extract response and metadata
+        response = result["response"]
+        token_usage = result["token_usage"]
+        processing_time_ms = result["processing_time_ms"]
+        model_used = result["model_used"]
+
+        # Save assistant response with metadata
         db_integration_service.chat_service.add_message(
             conversation_id=conversation.id,
             role="assistant",
-            content=response
+            content=response,
+            input_tokens=token_usage["input_tokens"],
+            output_tokens=token_usage["output_tokens"],
+            processing_time_ms=processing_time_ms,
+            model_used=model_used
         )
 
         return {
             "session_id": request.session_id,
             "response": response,
+            "token_usage": token_usage,
+            "processing_time_ms": processing_time_ms,
+            "model_used": model_used,
             "status": "success"
         }
         
