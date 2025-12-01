@@ -272,4 +272,3 @@ export const api = {
 
 // Export session utilities for external use
 export { getSessionId, clearSessionId, refreshSessionId } from '../utils/session'
-

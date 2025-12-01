@@ -1,11 +1,8 @@
+import sys
 from logging.config import fileConfig
-
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from pathlib import Path
 
 from alembic import context
-import sys
-from pathlib import Path
 
 # Add project root to path so alembic can import backend
 project_root = Path(__file__).resolve().parents[1]
@@ -13,14 +10,7 @@ sys.path.insert(0, str(project_root))
 
 from backend.core.database.base import Base
 from backend.core.database.cache_session import get_cache_engine
-# Import all models to ensure they're registered with Base.metadata
-from backend.core.database.models import (
-    Summary,
-    HistoricalAnalysis,
-    AssessmentAnalysis,
-    ChatConversation,
-    ChatMessage
-)
+
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
@@ -73,8 +63,8 @@ def run_migrations_online():
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            compare_type=True,      # optional but recommended
-            compare_server_default=True
+            compare_type=True,  # optional but recommended
+            compare_server_default=True,
         )
 
         with context.begin_transaction():

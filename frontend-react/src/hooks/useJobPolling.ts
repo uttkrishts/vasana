@@ -17,7 +17,7 @@ interface JobPollingState {
 
 /**
  * Hook for polling job status from Redis queue.
- * 
+ *
  * @param options - Polling options
  * @returns Job status state
  */
@@ -26,7 +26,7 @@ export function useJobPolling({ jobId, onComplete, onError, pollInterval = 2000 
   const [progress, setProgress] = useState<number>(0)
   const [message, setMessage] = useState<string>('Job queued...')
   const [isPolling, setIsPolling] = useState<boolean>(false)
-  
+
   const pollIntervalRef = useRef<number | null>(null)
   const jobIdRef = useRef<string | null>(null)
 
@@ -41,7 +41,7 @@ export function useJobPolling({ jobId, onComplete, onError, pollInterval = 2000 
   const pollStatus = useCallback(async (currentJobId: string) => {
     try {
       const response: JobStatusResponse = await api.getJobStatus(currentJobId)
-      
+
       setStatus(response.status)
       setProgress(response.progress || 0)
       setMessage(response.message || 'Processing...')
@@ -55,19 +55,19 @@ export function useJobPolling({ jobId, onComplete, onError, pollInterval = 2000 
           onError('Job completed but no result returned')
         }
       }
-      
+
       // Handle failure
       else if (response.status === 'failed') {
         stopPolling()
         onError(response.error || 'Job failed')
       }
-      
+
       // Handle stopped/canceled
       else if (response.status === 'stopped' || response.status === 'canceled') {
         stopPolling()
         onError(`Job ${response.status}`)
       }
-      
+
     } catch (error) {
       console.error('Error polling job status:', error)
       stopPolling()
@@ -83,16 +83,16 @@ export function useJobPolling({ jobId, onComplete, onError, pollInterval = 2000 
       setStatus('queued')
       setProgress(0)
       setMessage('Job queued...')
-      
+
       // Initial poll
       pollStatus(jobId)
-      
+
       // Set up polling interval
       pollIntervalRef.current = window.setInterval(() => {
         pollStatus(jobId)
       }, pollInterval)
     }
-    
+
     // Cleanup on unmount
     return () => {
       stopPolling()

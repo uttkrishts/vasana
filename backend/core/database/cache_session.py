@@ -3,9 +3,9 @@
 import logging
 from contextlib import contextmanager
 from typing import Generator
-from sqlalchemy import create_engine, text, Engine
-from sqlalchemy.orm import sessionmaker, Session
-from sqlalchemy.exc import SQLAlchemyError
+
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.config.settings import settings
 
@@ -22,17 +22,19 @@ def get_cache_engine() -> Engine:
     if _cache_engine is None:
         logger.info("Creating cache database engine...")
         connection_string = settings.cache_database.connection_string
-        logger.info(f"Cache database connection string: {connection_string.replace(settings.cache_database.password, '***')}")
-        
+        logger.info(
+            f"Cache database connection string: {connection_string.replace(settings.cache_database.password, '***')}"
+        )
+
         _cache_engine = create_engine(
             connection_string,
             pool_pre_ping=True,
             pool_recycle=300,
             echo=False,  # Set to True for SQL debugging
-            future=True
+            future=True,
         )
         logger.info("Cache database engine created successfully")
-    
+
     return _cache_engine
 
 
@@ -43,13 +45,10 @@ def get_cache_session_factory() -> sessionmaker:
         logger.info("Creating cache database session factory...")
         engine = get_cache_engine()
         _CacheSessionLocal = sessionmaker(
-            autocommit=False,
-            autoflush=False,
-            bind=engine,
-            future=True
+            autocommit=False, autoflush=False, bind=engine, future=True
         )
         logger.info("Cache database session factory created successfully")
-    
+
     return _CacheSessionLocal
 
 
@@ -84,27 +83,27 @@ def init_cache_database():
     """
     try:
         logger.info("Initializing cache database...")
-        
+
         # Import Base here to avoid circular imports
         from .base import Base
-        
+
         # Get engine
         engine = get_cache_engine()
-        
+
         # Create all tables
         logger.info("Creating cache database tables...")
         Base.metadata.create_all(bind=engine)
         logger.info("Cache database tables created successfully")
-        
+
         # Test connection
         logger.info("Testing cache database connection...")
         with get_cache_db_session_context() as db:
             # Simple query to test connection
             db.execute(text("SELECT 1"))
             logger.info("Cache database connection test successful")
-        
+
         logger.info("✅ Cache database initialization complete")
-        
+
     except Exception as e:
         logger.error(f"❌ Cache database initialization failed: {e}")
         raise
@@ -117,23 +116,23 @@ def reset_cache_database():
     """
     try:
         logger.warning("🚨 Resetting cache database - all cached data will be lost!")
-        
+
         # Import Base here to avoid circular imports
         from .base import Base
-        
+
         # Get engine
         engine = get_cache_engine()
-        
+
         # Drop all tables
         logger.info("Dropping all cache database tables...")
         Base.metadata.drop_all(bind=engine)
-        
+
         # Recreate all tables
         logger.info("Recreating cache database tables...")
         Base.metadata.create_all(bind=engine)
-        
+
         logger.info("✅ Cache database reset complete")
-        
+
     except Exception as e:
         logger.error(f"❌ Cache database reset failed: {e}")
         raise
@@ -142,7 +141,7 @@ def reset_cache_database():
 def close_cache_database_connections():
     """Close all cache database connections and dispose of the engine."""
     global _cache_engine, _CacheSessionLocal
-    
+
     try:
         if _cache_engine:
             logger.info("Closing cache database connections...")

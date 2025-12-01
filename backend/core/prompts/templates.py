@@ -8,7 +8,7 @@ historical analysis, and other LLM-powered features.
 FEW_SHOT_EXAMPLES = [
     {
         "example_number": 1,
-        "summary": """Healthy adult firefighter (FF) with no/evidence of mild/moderate/severe dyslipidemia, no/evidence of impaired fasting glucose, no/evidence of elevated liver enzymes, no/evidence of elevated PSA/CA-125, and no/evidence of elevated inflammatory markers. FF was counseled on the increased risk of cancer and cardiovascular disease, and risk mitigation of the same. Physical exam without significant findings. CPET completed and demonstrates Peak VO2 that meets/ exceeds minimum aerobic capacity requirements with no/EKG abnormalities seen. ACSM Fitness Classification was XXXX. No pathologically abnormal radiology findings were present / Radiology abnormalities were present which warrant follow up with either their PCM and/or a specialist to rule out malignancy. Human Performance Assessment was (negative / positive) for (sleep, alcohol, depression, anxiety, stress, social support, compassion fatigue, burnout, and secondary stress) symptoms. Appropriate handouts were provided to facilitate patient education. FF reported no concerns at this time. No SI/HI endorsed during encounter. All questions were answered, and the FF was provided a copy of all results."""
+        "summary": """Healthy adult firefighter (FF) with no/evidence of mild/moderate/severe dyslipidemia, no/evidence of impaired fasting glucose, no/evidence of elevated liver enzymes, no/evidence of elevated PSA/CA-125, and no/evidence of elevated inflammatory markers. FF was counseled on the increased risk of cancer and cardiovascular disease, and risk mitigation of the same. Physical exam without significant findings. CPET completed and demonstrates Peak VO2 that meets/ exceeds minimum aerobic capacity requirements with no/EKG abnormalities seen. ACSM Fitness Classification was XXXX. No pathologically abnormal radiology findings were present / Radiology abnormalities were present which warrant follow up with either their PCM and/or a specialist to rule out malignancy. Human Performance Assessment was (negative / positive) for (sleep, alcohol, depression, anxiety, stress, social support, compassion fatigue, burnout, and secondary stress) symptoms. Appropriate handouts were provided to facilitate patient education. FF reported no concerns at this time. No SI/HI endorsed during encounter. All questions were answered, and the FF was provided a copy of all results.""",
     },
     {
         "example_number": 2,
@@ -24,7 +24,7 @@ CPET determined MILD risk. Reduced functional capacity (VO2<85%), normal when co
 
 Discussed HPA findings. FF denied any concerns or need for additional BH resources; no SI/HI.
 
-Overall, NO duty restrictions per NFPA 1582 standard guidelines for VO2 max. HOWEVER, FF needs additional evaluation based on thyroid findings. Pertinent findings above discussed w/ FF who will coordinate w/ PCM for additional evaluation. The patient was counseled on cancer/cardiovascular disease risks and mitigation measures. All test results, including any healthcare recommendations and follow-on instructions, were sent to the provided email. All questions were addressed."""
+Overall, NO duty restrictions per NFPA 1582 standard guidelines for VO2 max. HOWEVER, FF needs additional evaluation based on thyroid findings. Pertinent findings above discussed w/ FF who will coordinate w/ PCM for additional evaluation. The patient was counseled on cancer/cardiovascular disease risks and mitigation measures. All test results, including any healthcare recommendations and follow-on instructions, were sent to the provided email. All questions were addressed.""",
     },
     {
         "example_number": 3,
@@ -40,8 +40,8 @@ CPET determined LOW risk but worsening physiological condition compared to previ
 
 Discussed HPA results w/ no significant findings. FF denied any concerns or need for additional BH resources; no SI/HI.
 
-Overall, NO duty restrictions per NFPA 1582 standard guidelines on VO2 max. Pertinent findings above. The patient was counseled on cancer/cardiovascular disease risks and mitigation measures. All test results, including any healthcare recommendations and follow-on instructions, were sent to the provided email. All questions were addressed."""
-    }
+Overall, NO duty restrictions per NFPA 1582 standard guidelines on VO2 max. Pertinent findings above. The patient was counseled on cancer/cardiovascular disease risks and mitigation measures. All test results, including any healthcare recommendations and follow-on instructions, were sent to the provided email. All questions were addressed.""",
+    },
 ]
 
 # Plan Expert Prompt with few-shot learning
@@ -111,7 +111,7 @@ SUPERVISOR_PROMPT = """You are a supervisor managing a multi-agent health assess
 5. plan_expert will return a reference ID like <REF:clinical_summary_xyz>
 6. Pass that reference ID to nutrition_expert to generate nutrition recommendations
 7. nutrition_expert will return a reference ID like <REF:nutrition_recommendations_xyz>
-8. **FINAL STEP - Retrieve and Merge:** 
+8. **FINAL STEP - Retrieve and Merge:**
    a. Use retrieve_content tool to get the full clinical summary: retrieve_content("<REF:clinical_summary_xyz>")
    b. Use retrieve_content tool to get the full nutrition recommendations: retrieve_content("<REF:nutrition_recommendations_xyz>")
    c. Combine both into your final response naturally:
@@ -616,13 +616,14 @@ Vasana Mode does *not* use medical tools.
 
 # Historical Analysis Prompts
 
+
 def HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type: str) -> str:
     """
     Prompt for analyzing a specific assessment type across multiple visits.
-    
+
     Args:
         assessment_type: Type of assessment (vitals, cpet, xray, etc.)
-        
+
     Returns:
         System prompt for assessment analysis
     """

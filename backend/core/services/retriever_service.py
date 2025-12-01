@@ -1,10 +1,13 @@
-from langchain.vectorstores import Chroma
+import uuid
+
 from langchain.embeddings import OpenAIEmbeddings
 from langchain.text_splitter import RecursiveCharacterTextSplitter
-import uuid
+from langchain.vectorstores import Chroma
+
 
 class VectorStoreError(Exception):
     """Custom exception for VectorStore-related errors."""
+
     pass
 
 
@@ -37,12 +40,11 @@ class VectorStore:
             self.vectorstore = Chroma(
                 collection_name=collection_name,
                 embedding_function=self.embeddings,
-                persist_directory=persist_dir
+                persist_directory=persist_dir,
             )
 
             self.text_splitter = RecursiveCharacterTextSplitter(
-                chunk_size=2000,
-                chunk_overlap=100
+                chunk_size=2000, chunk_overlap=100
             )
 
         except Exception as e:
@@ -76,9 +78,7 @@ class VectorStore:
             ids = [str(uuid.uuid4()) for _ in chunks]
 
             self.vectorstore.add_texts(
-                texts=chunks,
-                metadatas=[metadata] * len(chunks),
-                ids=ids
+                texts=chunks, metadatas=[metadata] * len(chunks), ids=ids
             )
 
             self.vectorstore.persist()
@@ -136,8 +136,7 @@ class VectorStore:
                 raise ValueError("filter_dict must be a dictionary")
 
             return self.vectorstore.similarity_search_with_score(
-                query=query,
-                filter=filter_dict
+                query=query, filter=filter_dict
             )
 
         except Exception as e:

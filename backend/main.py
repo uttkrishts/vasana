@@ -3,9 +3,11 @@
 import logging
 import sys
 from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+
 from backend.api import router
 from backend.config.settings import settings
 
@@ -20,12 +22,12 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     handlers=[
         logging.StreamHandler(sys.stdout),
-        logging.FileHandler(logs_dir / "app.log")
-    ]
+        logging.FileHandler(logs_dir / "app.log"),
+    ],
 )
 
 # Enable debug logging for orchestrator temporarily
-logging.getLogger('backend.core.orchestrator').setLevel(logging.DEBUG)
+logging.getLogger("backend.core.orchestrator").setLevel(logging.DEBUG)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +36,7 @@ app = FastAPI(
     title="Health Summary System",
     description="Intelligent health assessment summary generation with ticket-based data ingestion",
     version="1.0.0",
-    debug=settings.server.debug
+    debug=settings.server.debug,
 )
 
 # Configure CORS
@@ -52,7 +54,9 @@ app.include_router(router)
 # Mount frontend static files if they exist
 frontend_path = Path(__file__).parent.parent / "frontend"
 if frontend_path.exists():
-    app.mount("/", StaticFiles(directory=str(frontend_path), html=True), name="frontend")
+    app.mount(
+        "/", StaticFiles(directory=str(frontend_path), html=True), name="frontend"
+    )
     logger.info(f"Mounted frontend from {frontend_path}")
 
 
@@ -73,10 +77,10 @@ async def shutdown_event():
 
 if __name__ == "__main__":
     import uvicorn
-    
+
     uvicorn.run(
         "backend.main:app",
         host=settings.server.host,
         port=settings.server.port,
-        reload=settings.server.debug
+        reload=settings.server.debug,
     )

@@ -3,11 +3,13 @@
 import logging
 from contextlib import contextmanager
 from typing import Generator
-from sqlalchemy import create_engine, text, Engine
-from sqlalchemy.orm import sessionmaker, Session
+
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.config.settings import settings
+
 from .base import Base
 
 logger = logging.getLogger(__name__)
@@ -22,15 +24,17 @@ def get_engine() -> Engine:
     global _engine
     if _engine is None:
         connection_string = settings.database.connection_string
-        logger.info(f"Creating database engine for: {settings.database.host}:{settings.database.port}/{settings.database.name}")
-        
+        logger.info(
+            f"Creating database engine for: {settings.database.host}:{settings.database.port}/{settings.database.name}"
+        )
+
         _engine = create_engine(
             connection_string,
             echo=settings.server.debug,  # Log SQL queries in debug mode
             pool_pre_ping=True,  # Verify connections before use
-            pool_recycle=3600,   # Recycle connections after 1 hour
-            pool_size=10,        # Connection pool size
-            max_overflow=20      # Max overflow connections
+            pool_recycle=3600,  # Recycle connections after 1 hour
+            pool_size=10,  # Connection pool size
+            max_overflow=20,  # Max overflow connections
         )
     return _engine
 
@@ -57,7 +61,7 @@ def get_db_session() -> Session:
 def get_db_session_context() -> Generator[Session, None, None]:
     """
     Context manager for database sessions with automatic cleanup.
-    
+
     Usage:
         with get_db_session_context() as db:
             # Use db session
@@ -87,18 +91,18 @@ def init_database() -> None:
     try:
         engine = get_engine()
         logger.info("Creating database tables...")
-        
+
         # Create all tables
         Base.metadata.create_all(bind=engine)
-        
+
         logger.info("Database tables created successfully")
-        
+
         # Test the connection
         with get_db_session_context() as db:
             # Simple query to test connection
             db.execute("SELECT 1")
             logger.info("Database connection test successful")
-            
+
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
         raise
@@ -123,10 +127,10 @@ class DatabaseService:
     """
     Service class for common database operations.
     """
-    
+
     def __init__(self):
         self.SessionLocal = get_session_factory()
-    
+
     @contextmanager
     def get_session(self) -> Generator[Session, None, None]:
         """Get a database session with context management."""
@@ -144,7 +148,7 @@ class DatabaseService:
             raise
         finally:
             db.close()
-    
+
     def health_check(self) -> bool:
         """Check if database is accessible."""
         try:
