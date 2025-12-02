@@ -241,13 +241,25 @@ class ChatService:
                 if context_historical_id:
                     update_data["context_historical_id"] = context_historical_id
 
-                self.repo.update(conversation.id, **update_data)
+                self.repo.update_conversation(conversation.id, **update_data)
 
             return conversation
         except Exception as e:
             logger.error(
                 f"Error getting/creating conversation for member {member_id}: {e}"
             )
+            raise
+
+    def update_conversation(
+        self,
+        conversation_id: str,
+        **kwargs,
+    ) -> ChatConversation:
+        """Update a chat conversation."""
+        try:
+            return self.repo.update_conversation(conversation_id, **kwargs)
+        except Exception as e:
+            logger.error(f"Error updating conversation {conversation_id}: {e}")
             raise
 
     def add_message(

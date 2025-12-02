@@ -48,6 +48,10 @@ class HealthSummaryOrchestrator:
         Returns:
             Generated clinical summary
         """
+        # Clear summary store for new request
+        reset_summary_store()
+        logger.info("Summary store cleared for new request")
+
         logger.info(f"🚀 Starting summary generation for ticket {ticket_number}")
         start_time = time.time()
 
@@ -94,10 +98,6 @@ class HealthSummaryOrchestrator:
         logger.info(
             "No cached summary found or data has changed. Generating new summary..."
         )
-
-        # Clear summary store for new request
-        reset_summary_store()
-        logger.info("Summary store cleared for new request")
 
         # Step 2: Format data into assessment items
         logger.info("Step 2: Formatting assessment items...")

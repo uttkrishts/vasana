@@ -163,15 +163,6 @@ export const api = {
     return response.json()
   },
 
-  async getUserTickets(userId: string): Promise<UserTicketsResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/users/${userId}/tickets`)
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.detail || 'Failed to fetch member tickets')
-    }
-    return response.json()
-  },
-
   async generateUserSummary(userId: string, forceRegenerate: boolean = false): Promise<UserSummaryResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/users/summary/generate`, {
       method: 'POST',

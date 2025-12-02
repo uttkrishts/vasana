@@ -402,6 +402,10 @@ class ChatRepository(BaseRepository):
         conversation_data = {"member_id": member_id, **kwargs}
         return self.create(**conversation_data)
 
+    def update_conversation(self, conversation_id: str, **kwargs):
+        """Update a chat conversation."""
+        return super().update(conversation_id, **kwargs)
+
     def get_conversation_messages(
         self, conversation_id: int, limit: int = 100
     ) -> List[ChatMessage]:

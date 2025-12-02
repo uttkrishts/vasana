@@ -518,6 +518,9 @@ def create_parallel_batch_worker() -> Any:
 
                         pdf_content = store_local.resolve(content_ref)
                         if not pdf_content or not isinstance(pdf_content, bytes):
+                            logger.warning(
+                                f"Could not resolve PDF content for ref: {content_ref}"
+                            )
                             return None
 
                         filename = doc.get("file_name", "lab_report.pdf")

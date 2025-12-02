@@ -84,8 +84,28 @@ class UserChatRequest(BaseModel):
     )
 
 
-@router.get("/users/{user_id}/validate")
-async def validate_user(user_id: str):
+class UserChatResponse(BaseModel):
+    """Response model for user chat interaction."""
+
+    session_id: Optional[str] = Field(
+        default=None, description="Session ID for conversation tracking"
+    )
+    response: str = Field(description="Assistant's response")
+    processing_time_ms: int = Field(description="Processing time in milliseconds")
+    status: str = "success"
+
+
+class ValidateUserResponse(BaseModel):
+    """Response model for user validation."""
+
+    user_id: str = Field(description="User/Patient ID")
+    is_valid: bool = Field(description="Whether the user exists")
+    ticket_count: int = Field(description="Number of tickets associated with the user")
+    message: str = Field(description="Validation message")
+
+
+@router.get("/users/{user_id}/validate", response_model=ValidateUserResponse)
+async def validate_user(user_id: str) -> ValidateUserResponse:
     """
     Validate if a user exists in the database.
 
@@ -104,54 +124,24 @@ async def validate_user(user_id: str):
             tickets = user_service.get_user_tickets(user_id)
             ticket_count = len(tickets)
 
-        return {
-            "user_id": user_id,
-            "is_valid": is_valid,
-            "ticket_count": ticket_count,
-            "message": (
+        return ValidateUserResponse(
+            user_id=user_id,
+            is_valid=is_valid,
+            ticket_count=ticket_count,
+            message=(
                 f"User found with {ticket_count} ticket(s)"
                 if is_valid
                 else "User not found"
             ),
-        }
+        )
 
     except Exception as e:
         logger.exception(f"Error validating user {user_id}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/users/{user_id}/tickets")
-async def get_user_tickets_list(user_id: str):
-    """
-    Get all tickets for a user.
-
-    Args:
-        user_id: User/Patient ID
-
-    Returns:
-        List of tickets with dates
-    """
-    try:
-        user_service = get_user_service()
-        tickets = user_service.get_user_tickets(user_id)
-
-        return {
-            "user_id": user_id,
-            "total_tickets": len(tickets),
-            "tickets": tickets,
-            "status": "success",
-        }
-
-    except ValueError as e:
-        logger.error(f"Validation error: {e}")
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        logger.exception(f"Error fetching tickets for user {user_id}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/users/chat")
-async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
+@router.post("/users/chat", response_model=UserChatResponse)
+async def chat_with_user_summary(request: UserChatRequest) -> UserChatResponse:
     """
     Chat with the system about a user's health summary and historical analysis.
 
@@ -179,16 +169,20 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
 
         from backend.core.data.ingestion import fetch_vasana_type
 
-        vasana_type = fetch_vasana_type(request.user_id)
-        logger.info(f"Vasana type for user {request.user_id}: {vasana_type}")
-
-        # Get/create active conversation (now including session_id)
         conversation = db_integration_service.chat_service.get_or_create_conversation(
             member_id=request.user_id,
             session_id=request.session_id,
             context_summary_id=summary.id if summary else None,
             context_historical_id=historical.id if historical else None,
         )
+
+        if conversation.vasana_type is None:
+            vasana_type = fetch_vasana_type(request.user_id)
+            conversation = db_integration_service.chat_service.update_conversation(
+                conversation.id, vasana_type=vasana_type
+            )
+        else:
+            vasana_type = conversation.vasana_type
 
         # Convert DB messages into role/content format for LLM
         history_messages = []
@@ -230,14 +224,12 @@ async def chat_with_user_summary(request: UserChatRequest) -> Dict[str, Any]:
             model_used=model_used,
         )
 
-        return {
-            "session_id": request.session_id,
-            "response": response,
-            "token_usage": token_usage,
-            "processing_time_ms": processing_time_ms,
-            "model_used": model_used,
-            "status": "success",
-        }
+        return UserChatResponse(
+            session_id=request.session_id,
+            response=response,
+            processing_time_ms=processing_time_ms,
+            status="success",
+        )
 
     except HTTPException:
         raise
@@ -335,27 +327,7 @@ async def generate_user_summary(request: UserSummaryRequest) -> UserSummaryRespo
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.exception(f"Error generating user summary for {request.user_id}")
-
-        # Provide more specific error messages for common issues
-        error_msg = str(e).lower()
-        if (
-            "connection" in error_msg
-            or "nodename" in error_msg
-            or "network" in error_msg
-        ):
-            raise HTTPException(
-                status_code=503,
-                detail="Unable to connect to OpenAI API. Please check your internet connection and try again.",
-            )
-        elif "timeout" in error_msg:
-            raise HTTPException(
-                status_code=500,
-                detail="An unexpected error occurred. Please try again later.",
-            )
-        else:
-            raise HTTPException(
-                status_code=500, detail=f"Internal server error: {str(e)}"
-            )
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # ============================================================================

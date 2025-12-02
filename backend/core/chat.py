@@ -44,47 +44,6 @@ def get_vitals_data(ticket_number: int) -> str:
 
 
 @tool
-def get_lab_results(ticket_number: int) -> str:
-    """
-    Retrieve analyzed laboratory report summaries from the summary store.
-    Use this when user asks about specific lab values, blood work, metabolic panel, lab reports, etc.
-
-    Note: This retrieves the physician-analyzed lab report summaries that were generated during
-    the clinical summary creation process.
-
-    Args:
-        ticket_number: The patient ticket number
-
-    Returns:
-        Analyzed lab report summaries from physician review
-    """
-    try:
-        store = get_summary_store()
-
-        # Look for labs_report references in the store
-        # The supervisor stores this during summary generation
-        all_refs = store.list_references(prefix="labs_report")
-
-        if not all_refs:
-            return "No lab report analyses found. Lab reports may not have been processed yet."
-
-        # Get the most recent labs analysis
-        # Assuming the last one is the most recent for this session
-        latest_ref = all_refs[-1]
-        analyzed_labs = store.resolve(latest_ref)
-
-        if analyzed_labs:
-            return json.dumps(
-                make_serializable(analyzed_labs), ensure_ascii=False, indent=2
-            )
-
-        return "Lab report reference found but content could not be retrieved."
-    except Exception as e:
-        logger.error(f"Error retrieving lab analysis from store: {e}")
-        return f"Error retrieving lab results: {str(e)}"
-
-
-@tool
 def get_cpet_data(ticket_number: int) -> str:
     """
     Retrieve detailed CPET (Cardiopulmonary Exercise Test) data including full matrix.
@@ -219,7 +178,6 @@ class HealthSummaryChatAgent:
         # Create tools list
         self.tools = [
             get_vitals_data,
-            get_lab_results,
             get_cpet_data,
             get_imaging_data,
             get_all_assessment_data,

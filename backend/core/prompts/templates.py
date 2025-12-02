@@ -607,10 +607,6 @@ You can receive *any type of question*: medical, behavioral, leadership, communi
 * If the user asks about **behavior, communication, relationships, leadership**, you operate in **Vasana Mode**.
 * If the situation involves **both medical + behavioral (e.g., emotional response to diagnosis)** → give a **blended** explanation using both frameworks.
 
-## **When to Use Tools**
-
-Only in **Medical Mode** when needed for accuracy.
-Vasana Mode does *not* use medical tools.
 
 """
 

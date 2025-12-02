@@ -63,7 +63,10 @@ class Summary(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    # No relationships - member_id is just a string reference
+    # Relationships
+    chat_conversations: Mapped[List["ChatConversation"]] = relationship(
+        "ChatConversation", back_populates="context_summary"
+    )
 
     # Indexes and constraints
     __table_args__ = (
@@ -123,6 +126,9 @@ class HistoricalAnalysis(Base):
         back_populates="historical_analysis",
         cascade="all, delete-orphan",
     )
+    chat_conversations: Mapped[List["ChatConversation"]] = relationship(
+        "ChatConversation", back_populates="context_historical"
+    )
 
     # Indexes
     __table_args__ = (
@@ -143,7 +149,9 @@ class AssessmentAnalysis(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     historical_analysis_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("historical_analyses.id"), nullable=False
+        Integer,
+        ForeignKey("historical_analyses.id", ondelete="CASCADE"),
+        nullable=False,
     )
 
     # Assessment details
@@ -205,16 +213,19 @@ class ChatConversation(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     member_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    vasana_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
     # Conversation metadata
     conversation_title: Mapped[Optional[str]] = mapped_column(
         String(255), nullable=True
     )
     context_summary_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("summaries.id"), nullable=True
+        Integer, ForeignKey("summaries.id", ondelete="SET NULL"), nullable=True
     )
     context_historical_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("historical_analyses.id"), nullable=True
+        Integer,
+        ForeignKey("historical_analyses.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     # Session info
@@ -237,6 +248,12 @@ class ChatConversation(Base):
     # Relationships
     messages: Mapped[List["ChatMessage"]] = relationship(
         "ChatMessage", back_populates="conversation", cascade="all, delete-orphan"
+    )
+    context_summary: Mapped[Optional["Summary"]] = relationship(
+        "Summary", back_populates="chat_conversations"
+    )
+    context_historical: Mapped[Optional["HistoricalAnalysis"]] = relationship(
+        "HistoricalAnalysis", back_populates="chat_conversations"
     )
 
     # Indexes
@@ -261,7 +278,9 @@ class ChatMessage(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     conversation_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("chat_conversations.id"), nullable=False
+        UUID(as_uuid=True),
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
     )
 
     # Message content
