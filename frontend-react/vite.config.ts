@@ -14,6 +14,7 @@ export default ({ mode }) => {
       },
     },
     server: {
+      host: '0.0.0.0', // Listen on all network interfaces
       port: 3001,
       proxy: {
         '/api': {

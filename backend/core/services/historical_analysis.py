@@ -4,7 +4,6 @@ Historical health data analysis service for tracking health changes over time.
 
 import hashlib
 import logging
-import sys
 import time
 from typing import Any, AsyncGenerator, Dict, List
 
@@ -13,6 +12,7 @@ from langchain_openai import ChatOpenAI
 
 from backend.config.settings import settings
 from backend.core.agents.summary_store import get_summary_store
+from backend.core.agents.workers import process_lab_documents
 from backend.core.prompts.templates import (
     HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT,
     HISTORICAL_OVERALL_ANALYSIS_PROMPT,
@@ -593,124 +593,12 @@ class HistoricalAnalysisService:
         Returns:
             Longitudinal trend analysis text
         """
-        import io
+        from backend.core.prompts.templates import HISTORICAL_LAB_ANALYSIS_PROMPT
 
-        from openai import OpenAI
-
-        openai_client = OpenAI(api_key=settings.openai.api_key)
-        store = get_summary_store()
-
-        # Upload all PDFs to OpenAI
-        uploaded_files = []
-        for doc in lab_docs:
-            try:
-                content_ref = doc.get("content_ref")
-                if not content_ref:
-                    logger.warning(f"No content_ref for {doc.get('file_name')}")
-                    continue
-
-                pdf_content = store.resolve(content_ref)
-                if not pdf_content or not isinstance(pdf_content, bytes):
-                    logger.warning(f"Could not resolve PDF for {doc.get('file_name')}")
-                    continue
-
-                # Upload to OpenAI
-                filename = doc.get("file_name", "lab_report.pdf")
-
-                pdf_file = io.BytesIO(pdf_content)
-                pdf_file.name = filename
-
-                file_response = openai_client.files.create(
-                    file=pdf_file, purpose="assistants"
-                )
-
-                uploaded_files.append(
-                    {
-                        "file_id": file_response.id,
-                        "filename": filename,
-                        "ticket": doc.get("ticket_number"),
-                        "date": doc.get("date", "Unknown"),
-                    }
-                )
-
-            except Exception as e:
-                logger.error(f"Error uploading {doc.get('file_name')}: {e}")
-
-        if not uploaded_files:
-            return "No laboratory reports available for historical analysis."
-
-        # Create assistant for historical trend analysis
-        try:
-
-            # Import prompt for historical lab analysis
-            from backend.core.prompts.templates import HISTORICAL_LAB_ANALYSIS_PROMPT
-
-            assistant = openai_client.beta.assistants.create(
-                name="Lab Historical Trend Analyzer",
-                instructions=HISTORICAL_LAB_ANALYSIS_PROMPT,
-                model="gpt-4.1",
-                tools=[{"type": "file_search"}],
-                temperature=settings.openai.temperature_worker,
-            )
-
-            # Create thread
-            thread = openai_client.beta.threads.create()
-
-            # Build file list for prompt
-            file_list = "\n".join(
-                [
-                    f"- {f['filename']} (Ticket {f['ticket']}, Date: {f['date']})"
-                    for f in uploaded_files
-                ]
-            )
-
-            # Add message with all file attachments
-            openai_client.beta.threads.messages.create(
-                thread_id=thread.id,
-                role="user",
-                content=f"""Analyze these laboratory reports for longitudinal trends across multiple visits:
-
-{file_list}
-
-Provide a comprehensive trend analysis showing how lab values have changed over time, identifying improving, worsening, or stable trends.""",
-                attachments=[
-                    {"file_id": f["file_id"], "tools": [{"type": "file_search"}]}
-                    for f in uploaded_files
-                ],
-            )
-
-            # Run and wait for completion
-            run = openai_client.beta.threads.runs.create_and_poll(
-                thread_id=thread.id, assistant_id=assistant.id
-            )
-
-            if run.status == "completed":
-
-                # Get analysis result
-                messages = openai_client.beta.threads.messages.list(
-                    thread_id=thread.id, order="desc", limit=1
-                )
-
-                analysis_text = ""
-                for message in messages.data:
-                    if message.role == "assistant":
-                        for content_block in message.content:
-                            if hasattr(content_block, "text"):
-                                analysis_text += content_block.text.value
-
-                # Cleanup assistant
-                try:
-                    openai_client.beta.assistants.delete(assistant.id)
-                except Exception:
-                    pass
-
-                return analysis_text
-            else:
-                return f"Failed to analyze historical lab trends (status: {run.status})"
-
-        except Exception as e:
-            logger.error(f"Error in historical lab analysis: {e}")
-            return f"Error analyzing historical lab trends: {str(e)}"
+        analysis = process_lab_documents(
+            lab_docs, prompt_instructions=HISTORICAL_LAB_ANALYSIS_PROMPT, multiple=True
+        )
+        return analysis
 
     def _analyze_assessment_type(
         self, assessment_type: str, assessment_data: List[Dict[str, Any]]

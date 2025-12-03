@@ -31,7 +31,7 @@ Press CTRL+C to stop the server
     uvicorn.run(
         "backend.main:app",
         host=settings.server.host,
-        port=8001,
+        port=settings.server.port,
         reload=settings.server.debug,
         log_level="info",
     )
