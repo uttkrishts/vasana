@@ -2,7 +2,6 @@
 Historical health data analysis service for tracking health changes over time.
 """
 
-import hashlib
 import logging
 import time
 from typing import Any, AsyncGenerator, Dict, List
@@ -11,7 +10,6 @@ from langchain.schema import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from backend.config.settings import settings
-from backend.core.agents.summary_store import get_summary_store
 from backend.core.agents.workers import process_lab_documents
 from backend.core.prompts.templates import (
     HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT,
@@ -42,7 +40,6 @@ class HistoricalAnalysisService:
         latest_summary: str,
         member_id: str = None,
         force_regenerate: bool = False,
-        latest_ticket_data: Dict[str, Any] = None,
     ) -> Dict[str, Any]:
         """
         Analyze historical health trends by assessment type across all tickets.
@@ -68,20 +65,9 @@ class HistoricalAnalysisService:
             # Try to get member_id from the first ticket
             first_ticket_num = tickets[0]["ticket_number"]
             try:
-                if (
-                    latest_ticket_data
-                    and latest_ticket_data.get("ticket_number") == first_ticket_num
-                ):
-                    first_ticket_data = latest_ticket_data
-                else:
-                    first_ticket_data = fetch_ticket_data(first_ticket_num)
-                member_id = str(
-                    first_ticket_data.get("user_id")
-                    or first_ticket_data.get("patient_id")
-                    or first_ticket_data.get("member_id", "")
-                )
-                if not member_id:
-                    member_id = f"ticket_{first_ticket_num}"
+                first_ticket_data = fetch_ticket_data(first_ticket_num)
+                member_id = str(first_ticket_data.get("member_id", ""))
+                assert member_id, "member_id is empty"
             except Exception as e:
                 logger.warning(
                     f"Could not extract member_id from ticket {first_ticket_num}: {e}"
@@ -95,7 +81,6 @@ class HistoricalAnalysisService:
 
         # Create a hash of the input data for cache validation
         tickets_analyzed = [t["ticket_number"] for t in tickets[:5]]
-        cache_key = f"{member_id}_{sorted(tickets_analyzed)}_{hashlib.sha256(latest_summary.encode()).hexdigest()[:16]}"
 
         if not force_regenerate:
             existing_analysis = (
@@ -142,13 +127,7 @@ class HistoricalAnalysisService:
 
             try:
                 # Fetch raw data for this ticket
-                if (
-                    latest_ticket_data
-                    and latest_ticket_data.get("ticket_number") == ticket_num
-                ):
-                    data = latest_ticket_data
-                else:
-                    data = fetch_ticket_data(ticket_num)
+                data = fetch_ticket_data(ticket_num)
 
                 # Check if ticket has any meaningful assessment data
                 has_data = any(
@@ -493,92 +472,45 @@ class HistoricalAnalysisService:
         """
         grouped = {}
 
-        for ticket_data in all_tickets_data:
-            ticket_num = ticket_data.get("ticket_number")
-            ticket_date = ticket_data.get("ticket_date", "Unknown")
+        for t in all_tickets_data:
+            ticket_num = t.get("ticket_number")
+            ticket_date = t.get("ticket_date", "Unknown")
 
-            # Group Vitals
-            if ticket_data.get("vitals"):
-                if "vitals" not in grouped:
-                    grouped["vitals"] = []
-                grouped["vitals"].append(
+            def add(group_key, assessment_name, data):
+                grouped.setdefault(group_key, []).append(
                     {
                         "ticket_number": ticket_num,
                         "date": ticket_date,
-                        "assessment_name": "Vitals",
-                        "data": ticket_data["vitals"],
+                        "assessment_name": assessment_name,
+                        "data": data,
                     }
                 )
 
-            # Group CPET
-            if ticket_data.get("cpet_summary"):
-                if "cpet" not in grouped:
-                    grouped["cpet"] = []
-                grouped["cpet"].append(
-                    {
-                        "ticket_number": ticket_num,
-                        "date": ticket_date,
-                        "assessment_name": "CPET",
-                        "data": ticket_data["cpet_summary"],
-                    }
-                )
+            # Vitals
+            if t.get("vitals"):
+                add("vitals", "Vitals", t["vitals"])
 
-            # Group X-ray
-            if ticket_data.get("xray"):
-                if "xray" not in grouped:
-                    grouped["xray"] = []
-                grouped["xray"].append(
-                    {
-                        "ticket_number": ticket_num,
-                        "date": ticket_date,
-                        "assessment_name": "Chest X-Ray",
-                        "data": ticket_data["xray"],
-                    }
-                )
+            # CPET
+            if t.get("cpet_summary"):
+                add("cpet", "CPET", t["cpet_summary"])
 
-            # Group Ultrasound
-            if ticket_data.get("ultrasound"):
-                if "ultrasound" not in grouped:
-                    grouped["ultrasound"] = []
-                us_data = ticket_data["ultrasound"]
-                if isinstance(us_data, dict) and us_data.get("ultrasound"):
-                    grouped["ultrasound"].append(
-                        {
-                            "ticket_number": ticket_num,
-                            "date": ticket_date,
-                            "assessment_name": "Ultrasound",
-                            "data": us_data["ultrasound"],
-                        }
-                    )
+            # X-ray
+            if t.get("xray"):
+                add("xray", "Chest X-Ray", t["xray"])
 
-            # Group Physical Examination Plans (correct field name: 'peplan')
-            if ticket_data.get("peplan"):
-                if "physical_exam" not in grouped:
-                    grouped["physical_exam"] = []
-                grouped["physical_exam"].append(
-                    {
-                        "ticket_number": ticket_num,
-                        "date": ticket_date,
-                        "assessment_name": "Physical Examination Plan",
-                        "data": ticket_data["peplan"],
-                    }
-                )
+            # Ultrasound (nested key check)
+            us = t.get("ultrasound")
+            if isinstance(us, dict) and us.get("ultrasound"):
+                add("ultrasound", "Ultrasound", us["ultrasound"])
 
-            # Group Lab Reports
-            if ticket_data.get("lab_reports"):
-                lab_reports = ticket_data["lab_reports"]
-                # Only include if there are actual reports
-                if lab_reports and len(lab_reports) > 0:
-                    if "lab_reports" not in grouped:
-                        grouped["lab_reports"] = []
-                    grouped["lab_reports"].append(
-                        {
-                            "ticket_number": ticket_num,
-                            "date": ticket_date,
-                            "assessment_name": "Lab Reports",
-                            "data": lab_reports,
-                        }
-                    )
+            # Physical Examination Plan
+            if t.get("peplan"):
+                add("physical_exam", "Physical Examination Plan", t["peplan"])
+
+            # Lab Reports (non-empty only)
+            labs = t.get("lab_reports")
+            if labs and len(labs) > 0:
+                add("lab_reports", "Lab Reports", labs)
 
         return grouped
 
@@ -614,7 +546,6 @@ class HistoricalAnalysisService:
             Analysis text for this assessment type
         """
         # Get system prompt from templates
-        summary_store = get_summary_store()
 
         system_prompt = HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type)
         if assessment_type == "lab_reports":
@@ -835,40 +766,29 @@ Please provide an integrated overall historical analysis that synthesizes these 
 
         formatted = []
 
-        for entry in reversed(historical_data):  # Show from oldest to newest
+        def add_section(title: str, section: Dict[str, Any], key_format="default"):
+            if not section:
+                return
+            formatted.append(f"\n{title}:")
+            for key, value in section.items():
+                if value is None:
+                    continue
+                if key_format == "upper":
+                    k = key.upper()
+                else:
+                    k = key.replace("_", " ").title()
+                formatted.append(f"  - {k}: {value}")
+
+        for entry in reversed(historical_data):  # oldest → newest
             ticket_num = entry.get("ticket_number")
             date = entry.get("date", "Unknown")
             data = entry.get("data", {})
 
             formatted.append(f"\n--- Ticket {ticket_num} ({date}) ---")
 
-            # Vitals
-            vitals = data.get("vitals", {})
-            if vitals:
-                formatted.append("\nVitals:")
-                for key, value in vitals.items():
-                    if value is not None:
-                        formatted.append(
-                            f"  - {key.replace('_', ' ').title()}: {value}"
-                        )
-
-            # CPET
-            cpet = data.get("cpet", {})
-            if cpet:
-                formatted.append("\nCPET:")
-                for key, value in cpet.items():
-                    if value:
-                        formatted.append(
-                            f"  - {key.replace('_', ' ').title()}: {value}"
-                        )
-
-            # Imaging
-            imaging = data.get("imaging", {})
-            if imaging:
-                formatted.append("\nImaging:")
-                for key, value in imaging.items():
-                    if value:
-                        formatted.append(f"  - {key.upper()}: {value}")
+            add_section("Vitals", data.get("vitals", {}))
+            add_section("CPET", data.get("cpet", {}))
+            add_section("Imaging", data.get("imaging", {}), key_format="upper")
 
         return "\n".join(formatted)
 

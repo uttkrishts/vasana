@@ -132,7 +132,7 @@ def get_imaging_data(**kwargs) -> str:
 @tool
 def get_all_assessment_data(**kwargs) -> str:
     """
-    Retrieve ALL raw assessment data for a ticket.
+    Retrieve ALL raw assessment data for a member.
     Use this when user asks for comprehensive details or multiple assessment types.
 
     Returns:
