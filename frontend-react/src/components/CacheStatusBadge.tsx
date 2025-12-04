@@ -9,9 +9,9 @@ interface CacheStatusBadgeProps {
   className?: string
 }
 
-export default function CacheStatusBadge({ 
-  cached, 
-  processingTime, 
+export default function CacheStatusBadge({
+  cached,
+  processingTime,
   generatedAt,
   onRegenerate,
   isRegenerating = false,
@@ -39,8 +39,8 @@ export default function CacheStatusBadge({
       {/* Cache Status Badge */}
       {cached !== undefined && (
         <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium ${
-          cached 
-            ? 'bg-green-100 text-green-800 border border-green-200' 
+          cached
+            ? 'bg-green-100 text-green-800 border border-green-200'
             : 'bg-blue-100 text-blue-800 border border-blue-200'
         }`}>
           {cached ? (

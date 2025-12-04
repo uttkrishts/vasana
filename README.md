@@ -88,7 +88,7 @@ The system follows a supervisor-worker pattern:
 
 1. **Data Ingestion Layer**: Fetches all relevant data from the database
 2. **Supervisor Agent**: Orchestrates the analysis workflow
-3. **Specialist Workers**: 
+3. **Specialist Workers**:
    - Wellness Insights Agent
    - Behavioral Assessment Agent
    - Physical Assessment Agent

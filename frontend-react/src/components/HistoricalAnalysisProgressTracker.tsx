@@ -28,10 +28,10 @@ interface HistoricalAnalysisProgressTrackerProps {
   onError: (error: string) => void
 }
 
-export default function HistoricalAnalysisProgressTracker({ 
-  userId, 
-  onComplete, 
-  onError 
+export default function HistoricalAnalysisProgressTracker({
+  userId,
+  onComplete,
+  onError
 }: HistoricalAnalysisProgressTrackerProps) {
   const [progress, setProgress] = useState(0)
   const [currentStep, setCurrentStep] = useState(0)
@@ -45,15 +45,15 @@ export default function HistoricalAnalysisProgressTracker({
     // Use the streaming endpoint for real-time progress updates
     const apiUrl = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'
     const streamUrl = `${apiUrl}${api.getHistoricalAnalysisStreamUrl(userId)}`
-    
+
     let eventSource: EventSource | null = null
     let reconnectAttempts = 0
     const maxReconnectAttempts = 3
     let heartbeatTimeout: number | null = null
-    
+
     const connect = () => {
       eventSource = new EventSource(streamUrl)
-      
+
       // Reset heartbeat on any message
       // const resetHeartbeat = () => {
       //   if (heartbeatTimeout) clearTimeout(heartbeatTimeout)
@@ -119,7 +119,7 @@ export default function HistoricalAnalysisProgressTracker({
       eventSource.onerror = (error) => {
         console.error('SSE error:', error)
         if (heartbeatTimeout) clearTimeout(heartbeatTimeout)
-        
+
         // Only reconnect if we haven't completed and haven't exceeded max attempts
         if (!isComplete && reconnectAttempts < maxReconnectAttempts) {
           reconnectAttempts++
@@ -133,7 +133,7 @@ export default function HistoricalAnalysisProgressTracker({
         }
       }
     }
-    
+
     connect()
 
     return () => {
@@ -144,7 +144,7 @@ export default function HistoricalAnalysisProgressTracker({
 
   const getStepIcon = () => {
     if (isComplete) return <CheckCircle2 className="w-6 h-6 text-green-500 animate-bounce-once" />
-    
+
     if (progress < 20) return <FileText className="w-6 h-6 text-blue-500 animate-spin" />
     if (progress < 40) return <FolderOpen className="w-6 h-6 text-purple-500 animate-pulse" />
     if (progress < 70) return <Brain className="w-6 h-6 text-indigo-500 animate-pulse" />
@@ -185,7 +185,7 @@ export default function HistoricalAnalysisProgressTracker({
           {/* Progress Bar */}
           <div className="relative">
             <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
-              <div 
+              <div
                 className={`h-full transition-all duration-500 ease-out shimmer ${getProgressColor()}`}
                 style={{ width: `${progress}%` }}
               />

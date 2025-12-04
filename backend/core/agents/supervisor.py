@@ -1,16 +1,18 @@
 """Supervisor agent for orchestrating the multi-agent system."""
 
 from typing import Any
+
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
+
 from backend.config.settings import settings
 from backend.core.agents.workers import (
-    create_worker_tool, 
     create_lab_report_worker,
-    create_plan_expert_tool, 
     create_nutrition_expert_tool,
+    create_parallel_batch_worker,
+    create_plan_expert_tool,
     create_retrieve_content_tool,
-    create_parallel_batch_worker
+    create_worker_tool,
 )
 from backend.core.prompts import PROMPTS
 
@@ -18,10 +20,10 @@ from backend.core.prompts import PROMPTS
 def build_supervisor(use_parallel: bool = True) -> Any:
     """
     Build and return the supervisor agent with all worker tools.
-    
+
     Args:
         use_parallel: If True, uses parallel batch worker for faster processing (default: True)
-    
+
     Returns:
         Compiled supervisor agent
     """
@@ -31,16 +33,16 @@ def build_supervisor(use_parallel: bool = True) -> Any:
         model=settings.openai.model_supervisor,
         temperature=settings.openai.temperature_supervisor,
         timeout=settings.openai.timeout,
-        max_retries=settings.openai.max_retries
+        max_retries=settings.openai.max_retries,
     )
-    
+
     if use_parallel:
         # Use parallel batch worker for significantly faster processing
         parallel_batch_tool = create_parallel_batch_worker()
         plan_tool = create_plan_expert_tool()
         nutrition_tool = create_nutrition_expert_tool()
         retrieve_tool = create_retrieve_content_tool()
-        
+
         # Create supervisor agent with parallel processing
         supervisor_agent = create_react_agent(
             model=supervisor_model,
@@ -57,12 +59,20 @@ def build_supervisor(use_parallel: bool = True) -> Any:
         plan_tool = create_plan_expert_tool()
         nutrition_tool = create_nutrition_expert_tool()
         retrieve_tool = create_retrieve_content_tool()
-        
+
         supervisor_agent = create_react_agent(
             model=supervisor_model,
-            tools=[wellness_tool, behavior_tool, physical_tool, lab_report_tool, plan_tool, nutrition_tool, retrieve_tool],
+            tools=[
+                wellness_tool,
+                behavior_tool,
+                physical_tool,
+                lab_report_tool,
+                plan_tool,
+                nutrition_tool,
+                retrieve_tool,
+            ],
             name="supervisor",
             prompt=PROMPTS["supervisor"],
         )
-    
+
     return supervisor_agent

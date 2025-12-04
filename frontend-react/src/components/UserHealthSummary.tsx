@@ -48,9 +48,9 @@ export default function UserHealthSummary() {
           }
         }
       })
-      setValidationMessage({ 
-        type: 'success', 
-        text: '✓ Historical analysis generated successfully!' 
+      setValidationMessage({
+        type: 'success',
+        text: '✓ Historical analysis generated successfully!'
       })
     }
     setIsGeneratingHistorical(false)
@@ -58,8 +58,8 @@ export default function UserHealthSummary() {
   }, [])
 
   const handleHistoricalError = useCallback((error: string) => {
-    setValidationMessage({ 
-      type: 'error', 
+    setValidationMessage({
+      type: 'error',
       text: error
     })
     setIsGeneratingHistorical(false)
@@ -85,25 +85,25 @@ export default function UserHealthSummary() {
 
     try {
       const result = await api.validateUser(userId.trim())
-      
+
       if (result.is_valid) {
-        setValidationMessage({ 
-          type: 'success', 
-          text: `✓ Member found with ${result.ticket_count} ticket(s)` 
+        setValidationMessage({
+          type: 'success',
+          text: `✓ Member found with ${result.ticket_count} ticket(s)`
         })
         setIsValid(true)
         setTicketCount(result.ticket_count)
       } else {
-        setValidationMessage({ 
-          type: 'error', 
-          text: `✗ ${result.message}. Please check the member ID.` 
+        setValidationMessage({
+          type: 'error',
+          text: `✗ ${result.message}. Please check the member ID.`
         })
         setIsValid(false)
       }
     } catch (error) {
-      setValidationMessage({ 
-        type: 'error', 
-        text: `Error validating member: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      setValidationMessage({
+        type: 'error',
+        text: `Error validating member: ${error instanceof Error ? error.message : 'Unknown error'}`
       })
       setIsValid(false)
     } finally {
@@ -118,22 +118,22 @@ export default function UserHealthSummary() {
     }
 
     setIsGenerating(true)
-    setValidationMessage({ 
-      type: 'info', 
-      text: 'Generating health summary... This may take 1-2 minutes.' 
+    setValidationMessage({
+      type: 'info',
+      text: 'Generating health summary... This may take 1-2 minutes.'
     })
 
     try {
       const result = await api.generateUserSummary(userId.trim())
       setUserSummary(result)
-      setValidationMessage({ 
-        type: 'success', 
-        text: '✓ Health summary generated successfully!' 
+      setValidationMessage({
+        type: 'success',
+        text: '✓ Health summary generated successfully!'
       })
     } catch (error) {
-      setValidationMessage({ 
-        type: 'error', 
-        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      setValidationMessage({
+        type: 'error',
+        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}`
       })
     } finally {
       setIsGenerating(false)
@@ -154,9 +154,9 @@ export default function UserHealthSummary() {
       setHistoricalJobId(jobResponse.job_id)
       setValidationMessage({ type: 'info', text: 'Job submitted. Processing...' })
     } catch (error) {
-      setValidationMessage({ 
-        type: 'error', 
-        text: `Failed to submit job: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      setValidationMessage({
+        type: 'error',
+        text: `Failed to submit job: ${error instanceof Error ? error.message : 'Unknown error'}`
       })
       setIsGeneratingHistorical(false)
     }
@@ -171,22 +171,22 @@ export default function UserHealthSummary() {
     if (!userId.trim()) return
 
     setIsRegeneratingSummary(true)
-    setValidationMessage({ 
-      type: 'info', 
-      text: 'Regenerating health summary... This may take 1-2 minutes.' 
+    setValidationMessage({
+      type: 'info',
+      text: 'Regenerating health summary... This may take 1-2 minutes.'
     })
 
     try {
       const result = await api.generateUserSummary(userId.trim(), true) // Force regenerate
       setUserSummary(result)
-      setValidationMessage({ 
-        type: 'success', 
-        text: '✓ Health summary regenerated successfully!' 
+      setValidationMessage({
+        type: 'success',
+        text: '✓ Health summary regenerated successfully!'
       })
     } catch (error) {
-      setValidationMessage({ 
-        type: 'error', 
-        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      setValidationMessage({
+        type: 'error',
+        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}`
       })
     } finally {
       setIsRegeneratingSummary(false)
@@ -197,32 +197,22 @@ export default function UserHealthSummary() {
     if (!userId.trim()) return
 
     setIsRegeneratingHistorical(true)
-    setValidationMessage({ 
-      type: 'info', 
-      text: 'Regenerating historical analysis... This may take several minutes.' 
+    setValidationMessage({
+      type: 'info',
+      text: 'Submitting historical analysis regeneration job...'
     })
 
     try {
-      const result = await api.generateHistoricalAnalysis(userId.trim(), true) // Force regenerate
-      setUserSummary(prev => {
-        if (prev) {
-          return {
-            ...prev,
-            historical_analysis: result.historical_analysis,
-            assessment_analyses: result.assessment_analyses
-          }
-        }
-        return result
-      })
-      setValidationMessage({ 
-        type: 'success', 
-        text: '✓ Historical analysis regenerated successfully!' 
-      })
+      const jobResponse = await api.submitHistoricalJob(userId.trim(), true)
+      setHistoricalJobId(jobResponse.job_id)
+      setIsGeneratingHistorical(true)
+      setValidationMessage({ type: 'info', text: 'Job submitted. Regenerating...' })
     } catch (error) {
-      setValidationMessage({ 
-        type: 'error', 
-        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      setValidationMessage({
+        type: 'error',
+        text: `Failed to submit job: ${error instanceof Error ? error.message : 'Unknown error'}`
       })
+      setIsGeneratingHistorical(false)
     } finally {
       setIsRegeneratingHistorical(false)
     }
@@ -257,8 +247,8 @@ export default function UserHealthSummary() {
               className="flex-1"
               disabled={isGenerating}
             />
-            <Button 
-              onClick={handleValidate} 
+            <Button
+              onClick={handleValidate}
               variant="outline"
               disabled={isValidating || isGenerating}
               className="min-w-[100px]"
@@ -272,7 +262,7 @@ export default function UserHealthSummary() {
                 'Validate'
               )}
             </Button>
-            <Button 
+            <Button
               onClick={handleGenerate}
               disabled={!isValid || isGenerating}
               className="min-w-[180px]"
@@ -289,11 +279,10 @@ export default function UserHealthSummary() {
           </div>
 
           {validationMessage && (
-            <div className={`p-4 rounded-lg flex items-start gap-3 ${
-              validationMessage.type === 'success' ? 'bg-green-50 text-green-900 border border-green-200' :
-              validationMessage.type === 'error' ? 'bg-red-50 text-red-900 border border-red-200' :
-              'bg-blue-50 text-blue-900 border border-blue-200'
-            }`}>
+            <div className={`p-4 rounded-lg flex items-start gap-3 ${validationMessage.type === 'success' ? 'bg-green-50 text-green-900 border border-green-200' :
+                validationMessage.type === 'error' ? 'bg-red-50 text-red-900 border border-red-200' :
+                  'bg-blue-50 text-blue-900 border border-blue-200'
+              }`}>
               {validationMessage.type === 'success' ? (
                 <CheckCircle2 className="w-5 h-5 mt-0.5 flex-shrink-0" />
               ) : validationMessage.type === 'error' ? (
@@ -321,7 +310,7 @@ export default function UserHealthSummary() {
                   <p className="text-lg font-semibold">{userSummary.user_id}</p>
                 </div>
               </div>
-              
+
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-green-100 rounded-lg">
                   <FileText className="w-6 h-6 text-green-600" />
@@ -331,7 +320,7 @@ export default function UserHealthSummary() {
                   <p className="text-lg font-semibold">{userSummary.latest_ticket}</p>
                 </div>
               </div>
-              
+
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-purple-100 rounded-lg">
                   <Calendar className="w-6 h-6 text-purple-600" />
@@ -341,7 +330,7 @@ export default function UserHealthSummary() {
                   <p className="text-lg font-semibold">{userSummary.total_tickets}</p>
                 </div>
               </div>
-              
+
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-orange-100 rounded-lg">
                   <Activity className="w-6 h-6 text-orange-600" />
@@ -381,35 +370,35 @@ export default function UserHealthSummary() {
           </CardHeader>
           <CardContent className="pt-6">
             <div className="bg-gray-50 rounded-lg p-6 max-h-[600px] overflow-y-auto prose prose-sm max-w-none">
-              <ReactMarkdown 
+              <ReactMarkdown
                 remarkPlugins={[remarkGfm, remarkBreaks]}
                 className="text-gray-800"
                 components={{
-                  h1: ({node, ...props}) => <h1 className="text-2xl font-bold mt-6 mb-4 text-gray-900" {...props} />,
-                  h2: ({node, ...props}) => <h2 className="text-xl font-semibold mt-5 mb-3 text-gray-900" {...props} />,
-                  h3: ({node, ...props}) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800" {...props} />,
-                  p: ({node, ...props}) => <p className="mb-3 leading-relaxed whitespace-pre-wrap" {...props} />,
-                  ul: ({node, ...props}) => <ul className="list-disc list-outside ml-6 mb-3 space-y-2" {...props} />,
-                  ol: ({node, ...props}) => <ol className="list-decimal list-outside ml-6 mb-3 space-y-2" {...props} />,
-                  li: ({node, ...props}) => <li className="ml-0 leading-relaxed" {...props} />,
-                  strong: ({node, ...props}) => <strong className="font-semibold text-gray-900" {...props} />,
-                  em: ({node, ...props}) => <em className="italic" {...props} />,
-                  code: ({node, inline, ...props}: any) => 
+                  h1: ({ node, ...props }) => <h1 className="text-2xl font-bold mt-6 mb-4 text-gray-900" {...props} />,
+                  h2: ({ node, ...props }) => <h2 className="text-xl font-semibold mt-5 mb-3 text-gray-900" {...props} />,
+                  h3: ({ node, ...props }) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800" {...props} />,
+                  p: ({ node, ...props }) => <p className="mb-3 leading-relaxed whitespace-pre-wrap" {...props} />,
+                  ul: ({ node, ...props }) => <ul className="list-disc list-outside ml-6 mb-3 space-y-2" {...props} />,
+                  ol: ({ node, ...props }) => <ol className="list-decimal list-outside ml-6 mb-3 space-y-2" {...props} />,
+                  li: ({ node, ...props }) => <li className="ml-0 leading-relaxed" {...props} />,
+                  strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
+                  em: ({ node, ...props }) => <em className="italic" {...props} />,
+                  code: ({ node, inline, ...props }: any) =>
                     inline ? (
                       <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono" {...props} />
                     ) : (
                       <code className="block bg-gray-200 p-3 rounded text-sm font-mono overflow-x-auto" {...props} />
                     ),
-                  blockquote: ({node, ...props}) => <blockquote className="border-l-4 border-blue-500 pl-4 italic my-3" {...props} />,
-                  table: ({node, ...props}) => <table className="min-w-full border-collapse border border-gray-300 my-3" {...props} />,
-                  th: ({node, ...props}) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
-                  td: ({node, ...props}) => <td className="border border-gray-300 px-3 py-2" {...props} />,
+                  blockquote: ({ node, ...props }) => <blockquote className="border-l-4 border-blue-500 pl-4 italic my-3" {...props} />,
+                  table: ({ node, ...props }) => <table className="min-w-full border-collapse border border-gray-300 my-3" {...props} />,
+                  th: ({ node, ...props }) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
+                  td: ({ node, ...props }) => <td className="border border-gray-300 px-3 py-2" {...props} />,
                 }}
               >
                 {userSummary.summary}
               </ReactMarkdown>
             </div>
-            
+
             <div className="mt-6 flex gap-3">
               <Button
                 onClick={() => handleCopy(userSummary.summary, 'Summary')}
@@ -459,29 +448,29 @@ export default function UserHealthSummary() {
                   </Button>
                 </div>
                 <div className="bg-gray-50 rounded-lg p-4 max-h-[400px] overflow-y-auto prose prose-sm max-w-none">
-                  <ReactMarkdown 
+                  <ReactMarkdown
                     remarkPlugins={[remarkGfm, remarkBreaks]}
                     className="text-gray-800"
                     components={{
-                      h1: ({node, ...props}) => <h1 className="text-xl font-bold mt-4 mb-3 text-gray-900" {...props} />,
-                      h2: ({node, ...props}) => <h2 className="text-lg font-semibold mt-3 mb-2 text-gray-900" {...props} />,
-                      h3: ({node, ...props}) => <h3 className="text-base font-semibold mt-2 mb-2 text-gray-800" {...props} />,
-                      p: ({node, ...props}) => <p className="mb-2 leading-relaxed whitespace-pre-wrap" {...props} />,
-                      ul: ({node, ...props}) => <ul className="list-disc list-outside ml-6 mb-2 space-y-1" {...props} />,
-                      ol: ({node, ...props}) => <ol className="list-decimal list-outside ml-6 mb-2 space-y-1" {...props} />,
-                      li: ({node, ...props}) => <li className="ml-0 leading-relaxed" {...props} />,
-                      strong: ({node, ...props}) => <strong className="font-semibold text-gray-900" {...props} />,
-                      em: ({node, ...props}) => <em className="italic" {...props} />,
-                      code: ({node, inline, ...props}: any) => 
+                      h1: ({ node, ...props }) => <h1 className="text-xl font-bold mt-4 mb-3 text-gray-900" {...props} />,
+                      h2: ({ node, ...props }) => <h2 className="text-lg font-semibold mt-3 mb-2 text-gray-900" {...props} />,
+                      h3: ({ node, ...props }) => <h3 className="text-base font-semibold mt-2 mb-2 text-gray-800" {...props} />,
+                      p: ({ node, ...props }) => <p className="mb-2 leading-relaxed whitespace-pre-wrap" {...props} />,
+                      ul: ({ node, ...props }) => <ul className="list-disc list-outside ml-6 mb-2 space-y-1" {...props} />,
+                      ol: ({ node, ...props }) => <ol className="list-decimal list-outside ml-6 mb-2 space-y-1" {...props} />,
+                      li: ({ node, ...props }) => <li className="ml-0 leading-relaxed" {...props} />,
+                      strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
+                      em: ({ node, ...props }) => <em className="italic" {...props} />,
+                      code: ({ node, inline, ...props }: any) =>
                         inline ? (
                           <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono" {...props} />
                         ) : (
                           <code className="block bg-gray-200 p-3 rounded text-sm font-mono overflow-x-auto" {...props} />
                         ),
-                      blockquote: ({node, ...props}) => <blockquote className="border-l-4 border-purple-500 pl-4 italic my-2" {...props} />,
-                      table: ({node, ...props}) => <table className="min-w-full border-collapse border border-gray-300 my-2" {...props} />,
-                      th: ({node, ...props}) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
-                      td: ({node, ...props}) => <td className="border border-gray-300 px-3 py-2" {...props} />,
+                      blockquote: ({ node, ...props }) => <blockquote className="border-l-4 border-purple-500 pl-4 italic my-2" {...props} />,
+                      table: ({ node, ...props }) => <table className="min-w-full border-collapse border border-gray-300 my-2" {...props} />,
+                      th: ({ node, ...props }) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
+                      td: ({ node, ...props }) => <td className="border border-gray-300 px-3 py-2" {...props} />,
                     }}
                   >
                     {assessment.analysis}
@@ -531,7 +520,7 @@ export default function UserHealthSummary() {
                   <span className="text-lg font-bold text-indigo-600">{historicalProgress}%</span>
                 </div>
                 <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
-                  <div 
+                  <div
                     className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 transition-all duration-500"
                     style={{ width: `${historicalProgress}%` }}
                   />
@@ -540,29 +529,29 @@ export default function UserHealthSummary() {
             ) : userSummary?.historical_analysis ? (
               <>
                 <div className="bg-gray-50 rounded-lg p-6 max-h-[600px] overflow-y-auto prose prose-sm max-w-none">
-                  <ReactMarkdown 
+                  <ReactMarkdown
                     remarkPlugins={[remarkGfm, remarkBreaks]}
                     className="text-gray-800"
                     components={{
-                      h1: ({node, ...props}) => <h1 className="text-2xl font-bold mt-6 mb-4 text-gray-900" {...props} />,
-                      h2: ({node, ...props}) => <h2 className="text-xl font-semibold mt-5 mb-3 text-gray-900" {...props} />,
-                      h3: ({node, ...props}) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800" {...props} />,
-                      p: ({node, ...props}) => <p className="mb-3 leading-relaxed whitespace-pre-wrap" {...props} />,
-                      ul: ({node, ...props}) => <ul className="list-disc list-outside ml-6 mb-3 space-y-2" {...props} />,
-                      ol: ({node, ...props}) => <ol className="list-decimal list-outside ml-6 mb-3 space-y-2" {...props} />,
-                      li: ({node, ...props}) => <li className="ml-0 leading-relaxed" {...props} />,
-                      strong: ({node, ...props}) => <strong className="font-semibold text-gray-900" {...props} />,
-                      em: ({node, ...props}) => <em className="italic" {...props} />,
-                      code: ({node, inline, ...props}: any) => 
+                      h1: ({ node, ...props }) => <h1 className="text-2xl font-bold mt-6 mb-4 text-gray-900" {...props} />,
+                      h2: ({ node, ...props }) => <h2 className="text-xl font-semibold mt-5 mb-3 text-gray-900" {...props} />,
+                      h3: ({ node, ...props }) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800" {...props} />,
+                      p: ({ node, ...props }) => <p className="mb-3 leading-relaxed whitespace-pre-wrap" {...props} />,
+                      ul: ({ node, ...props }) => <ul className="list-disc list-outside ml-6 mb-3 space-y-2" {...props} />,
+                      ol: ({ node, ...props }) => <ol className="list-decimal list-outside ml-6 mb-3 space-y-2" {...props} />,
+                      li: ({ node, ...props }) => <li className="ml-0 leading-relaxed" {...props} />,
+                      strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
+                      em: ({ node, ...props }) => <em className="italic" {...props} />,
+                      code: ({ node, inline, ...props }: any) =>
                         inline ? (
                           <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono" {...props} />
                         ) : (
                           <code className="block bg-gray-200 p-3 rounded text-sm font-mono overflow-x-auto" {...props} />
                         ),
-                      blockquote: ({node, ...props}) => <blockquote className="border-l-4 border-blue-500 pl-4 italic my-3" {...props} />,
-                      table: ({node, ...props}) => <table className="min-w-full border-collapse border border-gray-300 my-3" {...props} />,
-                      th: ({node, ...props}) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
-                      td: ({node, ...props}) => <td className="border border-gray-300 px-3 py-2" {...props} />,
+                      blockquote: ({ node, ...props }) => <blockquote className="border-l-4 border-blue-500 pl-4 italic my-3" {...props} />,
+                      table: ({ node, ...props }) => <table className="min-w-full border-collapse border border-gray-300 my-3" {...props} />,
+                      th: ({ node, ...props }) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
+                      td: ({ node, ...props }) => <td className="border border-gray-300 px-3 py-2" {...props} />,
                     }}
                   >
                     {userSummary.historical_analysis}
@@ -582,7 +571,7 @@ export default function UserHealthSummary() {
                 </Button>
               </div>
             )}
-            
+
             {userSummary?.historical_analysis && (
               <div className="mt-6 flex gap-3">
                 <Button
@@ -611,7 +600,7 @@ export default function UserHealthSummary() {
 
       {/* Historical Chat Interface */}
       {userSummary && (userSummary.summary || userSummary.historical_analysis) && (
-        <HistoricalChatInterface 
+        <HistoricalChatInterface
           userId={userSummary.user_id}
           context={userSummary.summary}
           historicalAnalysis={userSummary.historical_analysis}
