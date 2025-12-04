@@ -299,12 +299,17 @@ class DataIngestionPipeline:
         logger.warning(f"[documents] No data found for ticket {ticket_number}")
         return None
 
-    def ingest_ticket_data(self, ticket_number: int) -> Dict[str, Any]:
+    def ingest_ticket_data(
+        self, ticket_number: int, fields: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
         """
         Ingest all data for a given ticket number.
 
         Args:
             ticket_number: Ticket number to fetch data for
+            fields: Optional list of data categories to fetch.
+                - None or [] → fetch all categories
+                - ["vitals", "xray"] → fetch only these fields
 
         Returns:
             Dictionary containing all fetched data organized by category
@@ -319,23 +324,40 @@ class DataIngestionPipeline:
         if not self.validate_ticket_exists(ticket_number):
             raise ValueError(f"Ticket {ticket_number} does not exist in the database.")
 
+        # Normalize fields
+        fields = fields or []
+        fetch_all = not fields  # True when None or empty list
+
+        field_mapping = {
+            "vitals": self.fetch_vitals,
+            "xray": self.fetch_xray,
+            "ultrasound": self.fetch_ultrasound,
+            "peplan": self.fetch_peplan,
+            "cpet_summary": self.fetch_cpet_summary,
+            "lab_reports": self.fetch_documents,
+        }
         try:
             with self.get_connection() as conn:
                 conn.set_session(readonly=True, autocommit=True)
 
                 # Fetch all data including lab report documents
                 # Note: Document PDF processing is now handled by the lab_report_worker agent
-                documents = self.fetch_documents(conn, ticket_number)
+                data = {"ticket_number": ticket_number}
 
-                data = {
-                    "ticket_number": ticket_number,
-                    "vitals": self.fetch_vitals(conn, ticket_number),
-                    "xray": self.fetch_xray(conn, ticket_number),
-                    "ultrasound": self.fetch_ultrasound(conn, ticket_number),
-                    "peplan": self.fetch_peplan(conn, ticket_number),
-                    "cpet_summary": self.fetch_cpet_summary(conn, ticket_number),
-                    "lab_reports": documents,  # Lab reports with PDF content for agent processing
-                }
+                # Determine which fields to fetch
+                categories_to_fetch = (
+                    list(field_mapping.keys()) if fetch_all else fields
+                )
+
+                for field in categories_to_fetch:
+                    fetcher = field_mapping.get(field)
+
+                    if not fetcher:
+                        logger.warning(f"⚠️ Unknown field skipped: {field}")
+                        continue
+
+                    logger.info(f"📥 Fetching {field} for ticket {ticket_number}")
+                    data[field] = fetcher(conn, ticket_number)
 
             logger.info(f"✅ Data ingestion complete for ticket {ticket_number}")
             return data
@@ -377,19 +399,22 @@ class DataIngestionPipeline:
 
 
 # Convenience function for quick data retrieval
-def fetch_ticket_data(ticket_number: int, schema: str = None) -> Dict[str, Any]:
+def fetch_ticket_data(
+    ticket_number: int, fields: Optional[List[str]] = None, schema: str = None
+) -> Dict[str, Any]:
     """
     Convenience function to fetch all data for a ticket.
 
     Args:
         ticket_number: Ticket number to fetch
+        fields: List of fields to fetch (None or [] → fetch all).
         schema: Optional database schema (defaults to settings)
 
     Returns:
-        Dictionary with all ticket data
+        Dictionary containing ticket_number and requested field data.
     """
     pipeline = DataIngestionPipeline(schema=schema)
-    return pipeline.ingest_ticket_data(ticket_number)
+    return pipeline.ingest_ticket_data(ticket_number, fields=fields)
 
 
 def fetch_vasana_type(user_id: int, schema: str = None) -> Optional[str]:

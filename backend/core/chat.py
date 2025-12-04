@@ -1,116 +1,149 @@
 """Chat functionality for interacting with generated health summaries."""
 
+import functools
 import json
 import logging
 from typing import Dict, List, Optional
 
 from langchain_community.callbacks import get_openai_callback
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langchain_core.tools import tool
+from langchain_core.tools import StructuredTool, tool
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
 from backend.config.settings import settings
-from backend.core.agents.summary_store import get_summary_store
 from backend.core.data import fetch_ticket_data, format_ticket_data
 from backend.core.data.formatter import make_serializable
 from backend.core.prompts import PROMPTS
+from backend.core.services import get_user_service
 
 logger = logging.getLogger(__name__)
+user_service = get_user_service()
+
+
+def inject_member_id(tool, **kwargs) -> StructuredTool:
+    original_func = tool.func  # underlying Python function
+
+    @functools.wraps(original_func)
+    def wrapped(*args, **kargs):
+        return original_func(*args, **kargs, **kwargs)
+
+    return StructuredTool(
+        name=tool.name,
+        description=tool.description,
+        func=wrapped,
+        args_schema=tool.args_schema,
+    )
+
+
+def collect_ticket_data(member_id: int, fields: Optional[list[str]] = None) -> dict:
+    """
+    Universal ticket data collector.
+
+    Args:
+        member_id: user/patient id
+        fields: list of fields to extract (None = return full formatted assessment)
+
+    Returns:
+        {
+            "tickets": [
+                {
+                    "ticket_number": "...",
+                    "data": {...}
+                }
+            ]
+        }
+    """
+    try:
+        tickets = user_service.get_user_tickets(member_id)
+        ticket_numbers = [
+            t.get("ticket_number") for t in tickets if t.get("ticket_number")
+        ]
+
+        if not ticket_numbers:
+            return {"error": "No tickets found for this member."}
+
+        results = []
+
+        for ticket_no in ticket_numbers:
+            try:
+                ticket_data = fetch_ticket_data(ticket_no, fields=fields)
+                results.append(ticket_data)
+            except Exception as e:
+                logger.error(f"Error processing ticket {ticket_no}: {e}")
+                continue
+
+        if not results:
+            return {"error": "No relevant data found across tickets."}
+
+        return {"tickets": results}
+
+    except Exception as e:
+        logger.error(f"Error collecting ticket data for member {member_id}: {e}")
+        return {"error": "Unexpected error retrieving ticket data."}
 
 
 # Data retrieval tools for chat agent
 @tool
-def get_vitals_data(ticket_number: int) -> str:
+def get_vitals_data(**kwargs) -> str:
     """
-    Retrieve detailed vitals data for a ticket.
+    Retrieve detailed vitals data for a member.
     Use this when user asks about specific vital measurements like blood pressure, heart rate, body composition, etc.
-
-    Args:
-        ticket_number: The patient ticket number
 
     Returns:
         JSON string with vitals data
     """
-    try:
-        raw_data = fetch_ticket_data(ticket_number)
-        vitals = raw_data.get("vitals")
-        if vitals:
-            return json.dumps(make_serializable(vitals), ensure_ascii=False, indent=2)
-        return "No vitals data found for this ticket."
-    except Exception as e:
-        logger.error(f"Error fetching vitals: {e}")
-        return f"Error retrieving vitals data: {str(e)}"
+    data = collect_ticket_data(kwargs.get("member_id"), ["vitals"])
+    if "error" in data:
+        return data["error"]
+    return json.dumps(make_serializable(data), ensure_ascii=False, indent=2)
 
 
 @tool
-def get_cpet_data(ticket_number: int) -> str:
+def get_cpet_data(**kwargs) -> str:
     """
     Retrieve detailed CPET (Cardiopulmonary Exercise Test) data including full matrix.
     Use this when user asks about VO2 max, exercise capacity, heart rate response, detailed CPET metrics, etc.
 
-    Args:
-        ticket_number: The patient ticket number
-
     Returns:
         JSON string with CPET summary and matrix data
     """
-    try:
-        raw_data = fetch_ticket_data(ticket_number)
-        cpet = raw_data.get("cpet_summary")
-        if cpet:
-            return json.dumps(make_serializable(cpet), ensure_ascii=False, indent=2)
-        return "No CPET data found for this ticket."
-    except Exception as e:
-        logger.error(f"Error fetching CPET: {e}")
-        return f"Error retrieving CPET data: {str(e)}"
+    data = collect_ticket_data(kwargs.get("member_id"), ["cpet_summary"])
+    if "error" in data:
+        return data["error"]
+    return json.dumps(make_serializable(data), ensure_ascii=False, indent=2)
 
 
 @tool
-def get_imaging_data(ticket_number: int) -> str:
+def get_imaging_data(**kwargs) -> str:
     """
     Retrieve detailed imaging data (X-ray and ultrasound findings).
     Use this when user asks about imaging results, radiology findings, X-ray or ultrasound details.
 
-    Args:
-        ticket_number: The patient ticket number
-
     Returns:
         JSON string with imaging data
     """
-    try:
-        raw_data = fetch_ticket_data(ticket_number)
-        imaging = {
-            "xray": raw_data.get("xray"),
-            "ultrasound": raw_data.get("ultrasound"),
-        }
-        return json.dumps(make_serializable(imaging), ensure_ascii=False, indent=2)
-    except Exception as e:
-        logger.error(f"Error fetching imaging: {e}")
-        return f"Error retrieving imaging data: {str(e)}"
+    data = collect_ticket_data(kwargs.get("member_id"), ["xray", "ultrasound"])
+    if "error" in data:
+        return data["error"]
+    return json.dumps(make_serializable(data), ensure_ascii=False, indent=2)
 
 
 @tool
-def get_all_assessment_data(ticket_number: int) -> str:
+def get_all_assessment_data(**kwargs) -> str:
     """
     Retrieve ALL raw assessment data for a ticket.
     Use this when user asks for comprehensive details or multiple assessment types.
 
-    Args:
-        ticket_number: The patient ticket number
-
     Returns:
         JSON string with all assessment data
     """
-    try:
-        raw_data = fetch_ticket_data(ticket_number)
-        assessment_items = format_ticket_data(raw_data)
-        return json.dumps(
-            make_serializable(assessment_items), ensure_ascii=False, indent=2
-        )
-    except Exception as e:
-        logger.error(f"Error fetching all data: {e}")
-        return f"Error retrieving assessment data: {str(e)}"
+    data = collect_ticket_data(
+        kwargs.get("member_id"), None
+    )  # None = full formatted assessment
+    if "error" in data:
+        return data["error"]
+    return json.dumps(make_serializable(data), ensure_ascii=False, indent=2)
 
 
 @tool
@@ -165,7 +198,9 @@ def search_vector_store(
 class HealthSummaryChatAgent:
     """Chat agent for answering questions about health summaries with data retrieval capabilities."""
 
-    def __init__(self):
+    def __init__(
+        self,
+    ):
         """Initialize the chat agent with tools."""
         self.model = ChatOpenAI(
             api_key=settings.openai.api_key,
@@ -194,6 +229,7 @@ class HealthSummaryChatAgent:
         historical_analysis: str,
         conversation_history: List[Dict[str, str]] = None,
         vasana_type: str = None,
+        member_id: int = None,
     ) -> str:
         """
         Process a chat message and return a response with data retrieval capabilities.
@@ -215,10 +251,18 @@ class HealthSummaryChatAgent:
         import time
 
         start_time = time.time()
+        tools = []
+        for tool in self.tools:
+            (
+                tools.append(inject_member_id(tool, member_id=member_id))
+                if tool.func.__name__ != "search_vector_store"
+                else tools.append(tool)
+            )
+            tools[-1].args.pop("member_id", None)
 
         try:
             # Create ReAct agent with tools (no state_modifier parameter)
-            agent = create_react_agent(model=self.model, tools=self.tools)
+            agent = create_react_agent(model=self.model, tools=tools)
 
             # Build context message with system prompt and summary
             # Build dynamic context

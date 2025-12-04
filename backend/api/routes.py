@@ -205,6 +205,7 @@ async def chat_with_user_summary(request: UserChatRequest) -> UserChatResponse:
             historical_analysis=historical.overall_analysis if historical else "",
             conversation_history=history_messages,
             vasana_type=vasana_type,
+            member_id=request.user_id,
         )
 
         # Extract response and metadata
