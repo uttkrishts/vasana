@@ -95,7 +95,7 @@ def generate_historical_task(
                 "status": "success",
             }
 
-        latest_ticket = tickets[0]["ticket_number"]
+        latest_ticket = user_service.get_latest_ticket(user_id)
 
         # Generate latest summary if not provided
         if not latest_summary:

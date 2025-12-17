@@ -9,7 +9,7 @@ import sys
 # Add backend to path
 sys.path.insert(0, os.path.dirname(__file__))
 
-from backend.main import app, settings
+from backend.main import settings
 
 if __name__ == "__main__":
     import uvicorn

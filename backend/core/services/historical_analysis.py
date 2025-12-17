@@ -61,18 +61,15 @@ class HistoricalAnalysisService:
         start_time = time.time()
 
         # Extract member_id from tickets if not provided
-        if not member_id and tickets:
-            # Try to get member_id from the first ticket
-            first_ticket_num = tickets[0]["ticket_number"]
-            try:
-                first_ticket_data = fetch_ticket_data(first_ticket_num)
-                member_id = str(first_ticket_data.get("member_id", ""))
+        try:
+            if not member_id and tickets:
+                first_ticket_num = tickets[0]["ticket_number"]
                 assert member_id, "member_id is empty"
-            except Exception as e:
-                logger.warning(
-                    f"Could not extract member_id from ticket {first_ticket_num}: {e}"
-                )
-                member_id = f"ticket_{first_ticket_num}"
+        except Exception as e:
+            logger.warning(
+                f"Could not extract member_id from ticket {first_ticket_num}: {e}"
+            )
+            member_id = f"ticket_{first_ticket_num}"
 
         logger.info(f"Processing historical analysis for member_id: {member_id}")
 
@@ -248,216 +245,6 @@ class HistoricalAnalysisService:
             "assessment_analyses": assessment_analyses,
         }
 
-    async def analyze_historical_trends_stream(
-        self, tickets: List[Dict[str, Any]], latest_summary: str, member_id: str = None
-    ) -> AsyncGenerator[Dict[str, Any], None]:
-        """
-        Analyze historical health trends with streaming progress updates.
-
-        Args:
-            tickets: List of ticket numbers and dates
-            latest_summary: The generated summary for the latest ticket
-
-        Yields:
-            Progress updates with real-time status
-        """
-        from backend.core.data import fetch_ticket_data
-
-        start_time = time.time()
-        logger.info(
-            f"🚀 Starting streaming historical analysis for {len(tickets)} tickets"
-        )
-
-        try:
-            # Step 1: Fetch tickets data
-            yield {
-                "type": "progress",
-                "step": 1,
-                "total_steps": 5,
-                "message": "📋 Fetching historical ticket data...",
-                "detail": f"Processing {len(tickets)} tickets",
-                "progress": 10,
-            }
-
-            tickets_to_analyze = tickets[:5]
-
-            def fetch_single_ticket(ticket):
-                ticket_num = ticket["ticket_number"]
-                ticket_date = ticket.get("ticket_date", "Unknown")
-                try:
-                    data = fetch_ticket_data(ticket_num)
-                    has_data = any(
-                        [
-                            data.get("vitals"),
-                            data.get("cpet_summary"),
-                            data.get("xray"),
-                            data.get("ultrasound"),
-                            data.get("peplan"),
-                            data.get("lab_reports"),
-                        ]
-                    )
-                    if not has_data:
-                        return None
-                    data["ticket_date"] = str(ticket_date)
-                    return data
-                except Exception as e:
-                    logger.warning(f"Could not fetch ticket {ticket_num}: {e}")
-                    return None
-
-            # Track fetch progress
-            completed_fetches = [0]
-            total_fetches = len(tickets_to_analyze)
-
-            def fetch_progress_callback(completed, total):
-                completed_fetches[0] = completed
-
-            fetched_data = run_parallel(
-                fetch_single_ticket,
-                tickets_to_analyze,
-                max_workers=5,
-                progress_callback=fetch_progress_callback,
-            )
-
-            yield {
-                "type": "progress",
-                "step": 1,
-                "total_steps": 5,
-                "message": f"✅ Fetched {completed_fetches[0]}/{total_fetches} tickets",
-                "progress": 20,
-            }
-
-            all_tickets_data = [data for data in fetched_data if data is not None]
-
-            if not all_tickets_data:
-                yield {
-                    "type": "complete",
-                    "message": "No historical data available",
-                    "progress": 100,
-                    "result": {
-                        "overall_analysis": "No historical assessment data available for analysis.",
-                        "assessment_analyses": [],
-                    },
-                }
-                return
-
-            # Step 2: Group by assessment type
-            yield {
-                "type": "progress",
-                "step": 2,
-                "total_steps": 5,
-                "message": "🗂️ Organizing assessments by type...",
-                "detail": f"Processing {len(all_tickets_data)} valid tickets",
-                "progress": 30,
-            }
-
-            assessment_groups = self._group_by_assessment(all_tickets_data)
-
-            yield {
-                "type": "progress",
-                "step": 2,
-                "total_steps": 5,
-                "message": f"✅ Organized into {len(assessment_groups)} assessment types",
-                "progress": 40,
-            }
-
-            # Step 3: Analyze each assessment type
-            yield {
-                "type": "progress",
-                "step": 3,
-                "total_steps": 5,
-                "message": "🧠 Analyzing trends by assessment type...",
-                "detail": "Parallel analysis in progress",
-                "progress": 50,
-            }
-
-            def analyze_single_assessment(assessment_type, assessment_data):
-                try:
-                    analysis = self._analyze_assessment_type(
-                        assessment_type=assessment_type, assessment_data=assessment_data
-                    )
-                    return {
-                        "assessment_type": assessment_type,
-                        "assessment_name": assessment_data[0].get(
-                            "assessment_name", assessment_type
-                        ),
-                        "analysis": analysis,
-                        "ticket_count": len(assessment_data),
-                    }
-                except Exception as e:
-                    logger.warning(f"Could not analyze {assessment_type}: {e}")
-                    return None
-
-            # Track analysis progress
-            completed_analyses = [0]
-            total_analyses = len(assessment_groups)
-
-            def analysis_progress_callback(completed, total):
-                completed_analyses[0] = completed
-
-            results = run_parallel_dict(
-                analyze_single_assessment,
-                assessment_groups,
-                max_workers=len(assessment_groups),
-                progress_callback=analysis_progress_callback,
-            )
-
-            yield {
-                "type": "progress",
-                "step": 3,
-                "total_steps": 5,
-                "message": f"✅ Analyzed {completed_analyses[0]}/{total_analyses} assessment types",
-                "progress": 65,
-            }
-
-            assessment_analyses = [
-                result for result in results.values() if result is not None
-            ]
-
-            # Step 4: Generate overall synthesis
-            yield {
-                "type": "progress",
-                "step": 4,
-                "total_steps": 5,
-                "message": "🔬 Synthesizing overall health trends...",
-                "detail": "Integrating findings across all assessments",
-                "progress": 75,
-            }
-
-            overall_analysis = self._generate_overall_analysis(
-                assessment_analyses, latest_summary
-            )
-
-            yield {
-                "type": "progress",
-                "step": 4,
-                "total_steps": 5,
-                "message": "✅ Overall analysis complete",
-                "progress": 90,
-            }
-
-            # Step 5: Complete
-            elapsed_time = time.time() - start_time
-            result = {
-                "overall_analysis": overall_analysis,
-                "assessment_analyses": assessment_analyses,
-            }
-
-            yield {
-                "type": "complete",
-                "message": f"🎉 Historical analysis complete in {elapsed_time:.1f}s",
-                "progress": 100,
-                "elapsed_time": elapsed_time,
-                "result": result,
-            }
-
-        except Exception as e:
-            logger.exception("Error in streaming historical analysis")
-            yield {
-                "type": "error",
-                "message": f"❌ Error: {str(e)}",
-                "detail": "Please try again or contact support",
-            }
-
     def _group_by_assessment(
         self, all_tickets_data: List[Dict[str, Any]]
     ) -> Dict[str, List[Dict[str, Any]]]:
@@ -539,53 +326,64 @@ class HistoricalAnalysisService:
         Analyze a specific assessment type across multiple tickets.
 
         Args:
-            assessment_type: Type of assessment (vitals, cpet, xray, etc.)
+            assessment_type: Type of assessment (vitals, cpet, xray, lab_reports, etc.)
             assessment_data: List of assessment data across tickets
 
         Returns:
-            Analysis text for this assessment type
+            Longitudinal analysis text for this assessment type
         """
-        # Get system prompt from templates
 
         system_prompt = HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type)
-        if assessment_type == "lab_reports":
-
-            # Collect all lab PDF documents from assessment_data
-            all_lab_docs = []
-            for item in assessment_data:
-                ticket_num = item["ticket_number"]
-                ticket_date = item.get("date", "Unknown")
-
-                # item['data'] is a list of lab report documents
-                for lab_doc in item.get("data", []):
-                    all_lab_docs.append(
-                        {
-                            "ticket_number": ticket_num,
-                            "date": ticket_date,
-                            "content_ref": lab_doc.get("content_ref"),
-                            "file_name": lab_doc.get("file_name", "lab_report.pdf"),
-                        }
-                    )
-
-            # Analyze all lab PDFs for historical trends using OpenAI Assistants
-            data_text = self._analyze_lab_reports_historical(all_lab_docs)
-
-        else:
-            # Format assessment data
-            data_text = "\n\n".join(
-                [
-                    f"**Ticket {item['ticket_number']} ({item['date']})**\n{self._format_assessment_data(item['data'])}"
-                    for item in assessment_data
-                ]
-            )
-
-        user_prompt = f"""Analyze the following {assessment_type} data across {len(assessment_data)} visits:
-
-{data_text}
-
-Provide a concise longitudinal analysis."""
 
         try:
+            if assessment_type == "lab_reports":
+                all_lab_docs = []
+
+                for item in assessment_data:
+                    ticket_number = item.get("ticket_number", "Unknown")
+                    ticket_date = item.get("date", "Unknown")
+
+                    for lab_doc in item.get("data", []):
+                        all_lab_docs.append(
+                            {
+                                "ticket_number": ticket_number,
+                                "date": ticket_date,
+                                "content_ref": lab_doc.get("content_ref"),
+                                "file_name": lab_doc.get("file_name", "lab_report.pdf"),
+                            }
+                        )
+
+                if not all_lab_docs:
+                    return "No lab report data available for historical analysis."
+
+                data_text = self._analyze_lab_reports_historical(all_lab_docs)
+            else:
+                formatted_entries = []
+
+                for item in assessment_data:
+                    ticket_number = item.get("ticket_number", "Unknown")
+                    ticket_date = item.get("date", "Unknown")
+                    formatted_data = self._format_assessment_data(item.get("data", {}))
+
+                    formatted_entries.append(
+                        f"**Ticket {ticket_number} ({ticket_date})**\n{formatted_data}"
+                    )
+
+                if not formatted_entries:
+                    return f"No {assessment_type} data available for analysis."
+
+                data_text = "\n\n".join(formatted_entries)
+
+            # -------------------------
+            # LLM PROMPT
+            # -------------------------
+            user_prompt = f"""
+    Analyze the following {assessment_type} data across {len(assessment_data)} visits:
+
+    {data_text}
+
+    Provide a concise longitudinal analysis."""
+
             messages = [
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt),

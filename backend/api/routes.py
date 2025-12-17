@@ -266,7 +266,7 @@ async def generate_user_summary(request: UserSummaryRequest) -> UserSummaryRespo
             )
 
         # Get latest ticket number
-        latest_ticket = tickets[0]["ticket_number"]
+        latest_ticket = user_service.get_latest_ticket(request.user_id)
         logger.info(f"Latest ticket for user {request.user_id}: {latest_ticket}")
 
         # Check if we have cached summary first (unless force regenerate)

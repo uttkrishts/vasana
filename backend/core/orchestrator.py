@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, Dict
 
 from backend.core.agents import build_supervisor
 from backend.core.agents.summary_store import get_summary_store, reset_summary_store
@@ -33,7 +32,6 @@ class HealthSummaryOrchestrator:
         ticket_number: int,
         member_id: str = None,
         force_generate: bool = False,
-        existing_data: Dict[str, Any] = None,
     ) -> str:
         """
         Generate a health summary for a ticket number.
@@ -43,7 +41,6 @@ class HealthSummaryOrchestrator:
             ticket_number: Patient ticket number
             member_id: Optional member ID (will be extracted from ticket if not provided)
             force_generate: Force regeneration of summary
-            existing_data: Optional pre-fetched ticket data to avoid DB call
 
         Returns:
             Generated clinical summary
@@ -56,20 +53,12 @@ class HealthSummaryOrchestrator:
         start_time = time.time()
 
         # Step 1: Fetch all data to get member_id and check cache
-        if existing_data:
-            logger.info("Step 1: Using provided ticket data...")
-            raw_data = existing_data
-        else:
-            logger.info("Step 1: Fetching ticket data...")
-            raw_data = fetch_ticket_data(ticket_number)
+        logger.info("Step 1: Fetching ticket data...")
+        raw_data = fetch_ticket_data(ticket_number)
 
         # Extract member_id from ticket data if not provided
         if not member_id:
-            member_id = str(
-                raw_data.get("user_id")
-                or raw_data.get("patient_id")
-                or raw_data.get("member_id", "")
-            )
+            member_id = str(raw_data.get("member_id", ""))
             if not member_id:
                 logger.warning(
                     f"Could not extract member_id from ticket {ticket_number}"

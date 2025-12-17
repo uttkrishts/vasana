@@ -12,7 +12,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
 from backend.config.settings import settings
-from backend.core.data import fetch_ticket_data, format_ticket_data
+from backend.core.data import fetch_ticket_data
 from backend.core.data.formatter import make_serializable
 from backend.core.prompts import PROMPTS
 from backend.core.services import get_user_service
