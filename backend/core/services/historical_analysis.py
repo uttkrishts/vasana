@@ -4,7 +4,7 @@ Historical health data analysis service for tracking health changes over time.
 
 import logging
 import time
-from typing import Any, AsyncGenerator, Dict, List
+from typing import Any, Dict, List
 
 from langchain.schema import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
@@ -67,7 +67,7 @@ class HistoricalAnalysisService:
                 assert member_id, "member_id is empty"
         except Exception as e:
             logger.warning(
-                f"Could not extract member_id from ticket {first_ticket_num}: {e}"
+                f"Could not extract member_id for ticket {first_ticket_num}: {e}"
             )
             member_id = f"ticket_{first_ticket_num}"
 
@@ -223,6 +223,7 @@ class HistoricalAnalysisService:
         logger.info(
             f"Storing historical analysis in database (processing time: {processing_time:.2f}s)..."
         )
+        from datetime import datetime, timezone
 
         try:
             stored_analysis = db_integration_service.store_historical_analysis_result(
@@ -231,6 +232,9 @@ class HistoricalAnalysisService:
                 tickets_analyzed=tickets_analyzed,
                 assessment_analyses=assessment_analyses,
                 processing_time=processing_time,
+                analysis_period_start=datetime.fromtimestamp(
+                    start_time, tz=timezone.utc
+                ),
             )
             logger.info(
                 f"✅ Historical analysis stored in database with ID: {stored_analysis.id}"

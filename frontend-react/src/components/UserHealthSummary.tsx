@@ -326,7 +326,7 @@ export default function UserHealthSummary() {
                   <Calendar className="w-6 h-6 text-purple-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-gray-600">Total Assessments</p>
+                  <p className="text-sm text-gray-600">Total Tickets</p>
                   <p className="text-lg font-semibold">{userSummary.total_tickets}</p>
                 </div>
               </div>

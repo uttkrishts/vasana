@@ -148,6 +148,7 @@ def process_lab_documents(
             for u in uploads
         ]
     else:
+        logger.warning("Single document analysis enabled.")
         # Single-doc analysis
         u = uploads[0]
         user_prompt = (
@@ -543,9 +544,7 @@ def create_parallel_batch_worker() -> Any:
                         "content_ref": doc.get("content_ref"),
                         "file_path": doc.get("file_path"),
                     }
-                    all_lab_docs.append(
-                        (doc_metadata, OpenAI(api_key=settings.openai.api_key), store)
-                    )
+                    all_lab_docs.append(doc_metadata)
 
             if all_lab_docs:
 
@@ -557,7 +556,7 @@ def create_parallel_batch_worker() -> Any:
                 )
                 lab_results = run_parallel(
                     worker_fn,
-                    all_lab_docs,
+                    items=[all_lab_docs],
                     max_workers=min(3, len(all_lab_docs)),
                 )
                 results.extend([r for r in lab_results if r is not None])

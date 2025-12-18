@@ -147,6 +147,7 @@ class HistoricalAnalysisService:
         tickets_analyzed: List[int],
         assessment_analyses: List[Dict[str, Any]] = None,
         processing_time: float = None,
+        analysis_period_start: float = None,
     ) -> HistoricalAnalysis:
         """Create a new historical analysis with assessment analyses (or replace if exists)."""
         try:
@@ -158,6 +159,7 @@ class HistoricalAnalysisService:
                 tickets_analyzed=tickets_analyzed,
                 processing_time_seconds=processing_time,
                 processing_status="completed",
+                analysis_period_start=analysis_period_start,
             )
 
             # Create assessment analyses if provided
@@ -354,6 +356,7 @@ class DatabaseIntegrationService:
         tickets_analyzed: List[int],
         assessment_analyses: List[Dict[str, Any]] = None,
         processing_time: float = None,
+        analysis_period_start: float = None,
     ) -> HistoricalAnalysis:
         """Store a generated historical analysis in the database."""
         start_time = time.time()
@@ -364,6 +367,7 @@ class DatabaseIntegrationService:
                 tickets_analyzed=tickets_analyzed,
                 assessment_analyses=assessment_analyses,
                 processing_time=processing_time,
+                analysis_period_start=analysis_period_start,
             )
 
             storage_time = time.time() - start_time

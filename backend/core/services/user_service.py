@@ -99,8 +99,37 @@ class UserService:
         Returns:
             Latest ticket number
         """
-        tickets = self.get_user_tickets(user_id)
-        return tickets[0]["ticket_number"]
+        logger.info(f"Fetching latest ticket for user {user_id}...")
+
+        # Query tickets - adjust the column name based on your schema
+        # Common column names: user_id, patient_id, user_id, patientid
+        sql = f"""
+            SELECT ticket_number
+            FROM {self.schema}.tickets
+            WHERE user_id = %s
+            ORDER BY ticket_date DESC
+            LIMIT 1
+        """
+
+        try:
+            with self.get_connection() as conn:
+                conn.set_session(readonly=True, autocommit=True)
+                latest_ticket = self.fetch_dict(conn, sql, (str(user_id),))
+
+            if not latest_ticket:
+                raise ValueError(f"No tickets found for user {user_id}")
+
+            logger.info(f"✅ Found latest ticket for user {user_id}")
+            return latest_ticket[0]["ticket_number"]
+
+        except psycopg2.Error as e:
+            logger.error(
+                f"❌ Database error fetching latest ticket for user {user_id}: {e}"
+            )
+            raise e
+        except Exception as e:
+            logger.exception(f"❌ Error fetching latest ticket for user {user_id}")
+            raise
 
     def validate_user_exists(self, user_id: str) -> bool:
         """
