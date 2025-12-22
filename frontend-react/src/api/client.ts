@@ -6,12 +6,6 @@ const DEFAULT_TIMEOUT = 3600000
 // Import session utilities
 import { getSessionId } from '../utils/session'
 
-/**
- * Fetch with timeout support
- * @param url - URL to fetch
- * @param options - Fetch options
- * @param timeout - Timeout in milliseconds (default: 1 hour)
- */
 async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
@@ -29,27 +23,14 @@ async function fetchWithTimeout(
     return response
   } catch (error: any) {
     clearTimeout(timeoutId)
-    if (error.name === 'AbortError') {
+    if (error && error.name === 'AbortError') {
       throw new Error(`Request timeout after ${timeout / 1000} seconds`)
     }
     throw error
   }
 }
-
-export interface SummaryResponse {
-  ticket_number: number
-  summary: string
-  status: string
-}
-
-export interface ValidationResponse {
-  ticket_number: number
-  is_valid: boolean
-  message: string
-}
-
-export interface ChatResponse {
-  ticket_number: number
+export interface UserChatResponse {
+  user_id: string
   response: string
   status: string
 }
@@ -59,38 +40,6 @@ export interface UserValidationResponse {
   is_valid: boolean
   ticket_count: number
   message: string
-}
-
-export interface UserTicket {
-  ticket_number: number
-  ticket_date: string
-}
-
-export interface UserTicketsResponse {
-  user_id: string
-  total_tickets: number
-  tickets: UserTicket[]
-  status: string
-}
-
-export interface AssessmentAnalysis {
-  assessment_type: string
-  assessment_name: string
-  analysis: string
-  ticket_count: number
-}
-
-export interface UserSummaryResponse {
-  user_id: string
-  latest_ticket: number
-  total_tickets: number
-  summary: string
-  historical_analysis: string
-  assessment_analyses: AssessmentAnalysis[]
-  status: string
-  cached?: boolean
-  processing_time?: number
-  generated_at?: string
 }
 
 export interface JobResponse {
@@ -110,18 +59,34 @@ export interface JobStatusResponse {
   result?: any
   error?: string
 }
-
-export interface UserChatResponse {
+export interface AssessmentAnalysis {
+  assessment_type: string
+  assessment_name: string
+  analysis: string
+  ticket_count: number
+}
+export interface UserSummaryResponse {
   user_id: string
-  response: string
+  latest_ticket: number
+  total_tickets: number
+  summary: string
+  historical_analysis: string
+  assessment_analyses: AssessmentAnalysis[]
   status: string
+  cached?: boolean
+  processing_time?: number
+  generated_at?: string
 }
 
+/* =======================
+   API
+======================= */
+
 export const api = {
-  async validateTicket(ticketNumber: number): Promise<ValidationResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/tickets/${ticketNumber}/validate`)
+  async validateUser(userId: string): Promise<UserValidationResponse> {
+    const response = await fetchWithTimeout(`${API_BASE}/users/${userId}/validate`)
     if (!response.ok) {
-      throw new Error('Failed to validate ticket')
+      throw new Error('Failed to validate member')
     }
     return response.json()
   },
@@ -151,104 +116,77 @@ export const api = {
 
     return response.json()
   },
-  // TODO Remove this api from BE as well as FE
-
-
-  // User-based endpoints
-  async validateUser(userId: string): Promise<UserValidationResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/users/${userId}/validate`)
-    if (!response.ok) {
-      throw new Error('Failed to validate member')
-    }
-    return response.json()
-  },
-
-  async generateUserSummary(userId: string, forceRegenerate: boolean = false): Promise<UserSummaryResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/users/summary/generate`, {
+  /**
+   * Submit summary generation job (existing name in your backend)
+   * Endpoint: POST /api/v1/users/summary/generate-async
+   */
+  async submitUserSummaryJob(
+    userId: string,
+    forceRegenerate = false
+  ): Promise<JobResponse> {
+    const res = await fetchWithTimeout(`${API_BASE}/users/summary/generate-async`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         user_id: userId,
-        force_regenerate: forceRegenerate
+        force_regenerate: forceRegenerate,
+        session_id: getSessionId(),
       }),
     })
 
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.detail || 'Failed to generate member summary')
+    if (!res.ok) {
+      // attempt to read error body
+      try {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to submit summary job')
+      } catch {
+        throw new Error('Failed to submit summary job')
+      }
     }
 
-    return response.json()
+    return res.json()
   },
 
-  // NOTE: This is the OLD blocking endpoint - kept for backwards compatibility
-  // For the immersive experience, use EventSource to connect to:
-  // GET /api/v1/users/{userId}/historical/stream
-  async generateHistoricalAnalysis(userId: string, forceRegenerate: boolean = false): Promise<UserSummaryResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/users/summary/historical`, {
+  /**
+   * Backwards-compatible alias so callers using `api.submitSummaryJob(...)`
+   * (as in your component) will work.
+   */
+  async submitSummaryJob(userId: string, forceRegenerate = false): Promise<JobResponse> {
+    return this.submitUserSummaryJob(userId, forceRegenerate)
+  },
+
+  /**
+   * Submit historical analysis job (used by frontend)
+   * Endpoint: POST /api/v1/users/historical/generate-async
+   * If your backend uses a different path for historical jobs, update this path.
+   */
+  async submitHistoricalJob(userId: string, forceRegenerate = false): Promise<JobResponse> {
+    const res = await fetchWithTimeout(`${API_BASE}/users/historical/generate-async`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         user_id: userId,
-        force_regenerate: forceRegenerate
+        force_regenerate: forceRegenerate,
+        session_id: getSessionId(),
       }),
     })
 
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.detail || 'Failed to generate historical analysis')
+    if (!res.ok) {
+      try {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to submit historical job')
+      } catch {
+        throw new Error('Failed to submit historical job')
+      }
     }
 
-    return response.json()
+    return res.json()
   },
 
-  // Get the streaming URL for historical analysis progress tracking
-  getHistoricalAnalysisStreamUrl(userId: string): string {
-    return `${API_BASE}/users/${userId}/historical/stream`
-  },
-
-  // ============================================================================
-  // JOB-BASED ASYNC ENDPOINTS (Redis Queue with Polling)
-  // ============================================================================
-
-  async submitSummaryJob(ticketNumber: number): Promise<JobResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/summary/generate-async`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ ticket_number: ticketNumber }),
-    })
-
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.detail || 'Failed to submit summary job')
-    }
-
-    return response.json()
-  },
-
-  async submitHistoricalJob(userId: string,forceRegenerate: boolean = false): Promise<JobResponse> {
-    const response = await fetchWithTimeout(`${API_BASE}/users/historical/generate-async`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ user_id: userId ,force_regenerate: forceRegenerate}),
-    })
-
-    if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.detail || 'Failed to submit historical job')
-    }
-
-    return response.json()
-  },
-
+  /**
+   * Fetch job status for polling
+   * Endpoint: GET /api/v1/jobs/{jobId}/status
+   */
   async getJobStatus(jobId: string): Promise<JobStatusResponse> {
     const response = await fetchWithTimeout(`${API_BASE}/jobs/${jobId}/status`)
 

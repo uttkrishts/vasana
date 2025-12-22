@@ -1,6 +1,7 @@
 """Worker tasks for job queue processing."""
 
 import logging
+import time
 from typing import Any, Dict, Optional
 
 from rq import get_current_job
@@ -8,50 +9,55 @@ from rq import get_current_job
 logger = logging.getLogger(__name__)
 
 
-def generate_summary_task(ticket_number: int) -> Dict[str, Any]:
+def generate_summary_task(user_id: str, force_regenerate: bool) -> dict:
     """
     Worker task to generate clinical summary.
-
-    Args:
-        ticket_number: Ticket number
-
-    Returns:
-        Summary result
     """
     from backend.core.job_queue import update_job_progress
     from backend.core.orchestrator import get_orchestrator
+    from backend.core.services.user_service import get_user_service
 
     job = get_current_job()
+    start_time = time.time()
 
     try:
-        logger.info(
-            f"[Job {job.id}] Starting summary generation for ticket {ticket_number}"
-        )
+        update_job_progress(job, 5, "📋 Fetching user tickets...")
+        user_service = get_user_service()
+        tickets = user_service.get_user_tickets(user_id)
 
-        update_job_progress(job, 10, "🔍 Fetching patient data...")
+        if not tickets:
+            raise ValueError(f"No tickets found for user {user_id}")
+
+        latest_ticket = tickets[0]["ticket_number"]
 
         orchestrator = get_orchestrator()
+        update_job_progress(job, 20, "🧠 Generating summary...")
 
-        update_job_progress(job, 50, "🧠 Analyzing assessments...")
+        latest_summary = orchestrator.generate_summary(
+            latest_ticket,
+            member_id=user_id,
+            force_generate=force_regenerate,
+        )
 
-        summary = orchestrator.generate_summary(ticket_number)
+        processing_time = round(time.time() - start_time, 2)
 
         update_job_progress(job, 100, "✅ Summary generated successfully")
 
-        result = {
-            "ticket_number": ticket_number,
-            "summary": summary,
+        return {
+            "user_id": user_id,
+            "latest_ticket": latest_ticket,
+            "total_tickets": len(tickets),
+            "summary": latest_summary or "",
+            "historical_analysis": "",
             "status": "success",
+            "cached": False if force_regenerate else True,
+            "processing_time": processing_time,
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
-
-        logger.info(
-            f"[Job {job.id}] Summary generation completed for ticket {ticket_number}"
-        )
-        return result
 
     except Exception as e:
         logger.exception(
-            f"[Job {job.id}] Error generating summary for ticket {ticket_number}"
+            f"[Job {job.id}] Error generating summary for ticket {latest_ticket}"
         )
         raise
 
@@ -77,7 +83,7 @@ def generate_historical_task(
     from backend.core.services.user_service import get_user_service
 
     job = get_current_job()
-
+    start_time = time.time()
     try:
         logger.info(f"[Job {job.id}] Starting historical analysis for user {user_id}")
 
@@ -126,11 +132,16 @@ def generate_historical_task(
             }
             update_job_progress(job, 100, "ℹ️ First assessment - no history")
 
-        result["user_id"] = user_id
-        result["latest_ticket"] = latest_ticket
-        result["total_tickets"] = len(tickets)
-        result["status"] = "success"
-
+        result = {
+            **result,
+            "user_id": user_id,
+            "latest_ticket": latest_ticket,
+            "total_tickets": len(tickets),
+            "status": "success",
+            "cached": False if force_regenerate else True,
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "processing_time": round(time.time() - start_time, 2),
+        }
         logger.info(f"[Job {job.id}] Historical analysis completed for user {user_id}")
         return result
 

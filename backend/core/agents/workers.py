@@ -285,7 +285,6 @@ def create_worker_tool(worker_type: str) -> Any:
 
 def create_lab_report_worker() -> Any:
     """Create a lab report analysis worker that uses OpenAI file upload."""
-    openai_client = OpenAI(api_key=settings.openai.api_key)
 
     @tool(
         "labs_worker",
@@ -318,7 +317,7 @@ def create_lab_report_worker() -> Any:
                         "content_ref": doc.get("content_ref"),
                         "file_path": doc.get("file_path"),
                     }
-                    all_lab_docs.append((doc_metadata, openai_client, store))
+                    all_lab_docs.append(doc_metadata)
 
             except Exception as e:
                 logger.error(

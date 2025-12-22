@@ -358,6 +358,33 @@ class JobStatusResponse(BaseModel):
     error: Optional[str] = None
 
 
+@router.post("/users/summary/generate-async", response_model=JobResponse)
+async def generate_user_summary_async(request: UserSummaryRequest) -> JobResponse:
+    """
+    Submit a user summary generation job to the queue.
+
+    Args:
+        request: Request with user_id
+
+    Returns:
+        Job ID for polling status
+    """
+    try:
+        from backend.core.job_queue import enqueue_summary_job
+
+        logger.info(f"Submitting summary generation job for user {request.user_id}")
+        job_id = enqueue_summary_job(request.user_id, request.force_regenerate)
+
+        return JobResponse(
+            job_id=job_id,
+            status="queued",
+            message=f"Summary generation job submitted for user {request.user_id}",
+        )
+    except Exception as e:
+        logger.exception(f"Error submitting summary job for user {request.user_id}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/users/historical/generate-async", response_model=JobResponse)
 async def generate_historical_async(request: UserSummaryRequest) -> JobResponse:
     """

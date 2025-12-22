@@ -16,17 +16,88 @@ export default function UserHealthSummary() {
   const [validationMessage, setValidationMessage] = useState<{ type: 'success' | 'error' | 'info', text: string } | null>(null)
   const [isValidating, setIsValidating] = useState(false)
   const [isValid, setIsValid] = useState(false)
-  const [isGenerating, setIsGenerating] = useState(false)
-  const [isGeneratingHistorical, setIsGeneratingHistorical] = useState(false)
-  const [userSummary, setUserSummary] = useState<UserSummaryResponse | null>(null)
-  const [ticketCount, setTicketCount] = useState<number>(0)
-  const [historicalJobId, setHistoricalJobId] = useState<string | null>(null)
+
+  // --- Summary generation (job-based) state ---
+  const [summaryJobId, setSummaryJobId] = useState<string | null>(null)
+  const [isGeneratingSummaryJob, setIsGeneratingSummaryJob] = useState(false)
   const [isRegeneratingSummary, setIsRegeneratingSummary] = useState(false)
+
+  // --- Historical generation state (existing) ---
+  const [isGeneratingHistorical, setIsGeneratingHistorical] = useState(false)
+  const [historicalJobId, setHistoricalJobId] = useState<string | null>(null)
   const [isRegeneratingHistorical, setIsRegeneratingHistorical] = useState(false)
 
-  // Handler callbacks (defined before hook to avoid dependency issues)
+  const [userSummary, setUserSummary] = useState<UserSummaryResponse | null>(null)
+  const [ticketCount, setTicketCount] = useState<number>(0)
+  const [summaryMeta, setSummaryMeta] = useState<{
+    cached?: boolean
+    processing_time?: number
+    generated_at?: string
+  } | null>(null)
+
+  const [historicalMeta, setHistoricalMeta] = useState<{
+    cached: boolean
+    processing_time: number
+    generated_at: string
+  } | null>(null)
+
+  // Handler callbacks for summary job completion / error
+  const handleSummaryComplete = useCallback((result: UserSummaryResponse) => {
+    if (result) {
+      setUserSummary(prev => {
+        if (prev) {
+          return {
+            ...prev,
+            summary: result.summary, // ✅ only summary
+          }
+        } else {
+          // If no summary yet, create one with just historical data
+          return {
+        user_id: result.user_id,
+        latest_ticket: result.latest_ticket,
+        total_tickets: result.total_tickets,
+        summary: result.summary,
+        historical_analysis: '',
+        assessment_analyses: [],
+            status: 'success'
+          }
+        }
+      })
+      setSummaryMeta({
+        cached: result.cached,
+        processing_time: result.processing_time,
+        generated_at: result.generated_at,
+      })
+      setValidationMessage({
+        type: 'success',
+        text: '✓ Health summary generated successfully!'
+      })
+    }
+    setIsGeneratingSummaryJob(false)
+    setSummaryJobId(null)
+    setIsRegeneratingSummary(false)
+  }, [])
+
+  const handleSummaryError = useCallback((error: string) => {
+    setValidationMessage({
+      type: 'error',
+      text: error
+    })
+    setIsGeneratingSummaryJob(false)
+    setSummaryJobId(null)
+    setIsRegeneratingSummary(false)
+  }, [])
+
+  // Use job polling hook for summary
+  const { progress: summaryProgress, message: summaryMessage } = useJobPolling({
+    jobId: summaryJobId,
+    onComplete: handleSummaryComplete,
+    onError: handleSummaryError,
+    pollInterval: 5000
+  })
+
+  // Handler callbacks (defined before hook to avoid dependency issues) for historical (existing)
   const handleHistoricalComplete = useCallback((result: any) => {
-    // Update the user summary with historical analysis
     if (result) {
       setUserSummary(prev => {
         if (prev) {
@@ -38,24 +109,32 @@ export default function UserHealthSummary() {
         } else {
           // If no summary yet, create one with just historical data
           return {
-            user_id: result.user_id,
-            latest_ticket: result.latest_ticket,
-            total_tickets: result.total_tickets,
-            summary: '',
-            historical_analysis: result.overall_analysis,
-            assessment_analyses: result.assessment_analyses,
+        user_id: result.user_id,
+        latest_ticket: result.latest_ticket,
+        total_tickets: result.total_tickets,
+        summary: '',
+        historical_analysis: result.overall_analysis,
+        assessment_analyses: result.assessment_analyses,
             status: 'success'
           }
         }
       })
+      setHistoricalMeta({
+        cached: Boolean(result.cached),
+        processing_time: result.processing_time,
+        generated_at: result.generated_at,
+      })
       setValidationMessage({
         type: 'success',
-        text: '✓ Historical analysis generated successfully!'
+        text: '✓ Historical analysis generated successfully!',
       })
     }
+
     setIsGeneratingHistorical(false)
     setHistoricalJobId(null)
+    setIsRegeneratingHistorical(false)
   }, [])
+
 
   const handleHistoricalError = useCallback((error: string) => {
     setValidationMessage({
@@ -64,9 +143,10 @@ export default function UserHealthSummary() {
     })
     setIsGeneratingHistorical(false)
     setHistoricalJobId(null)
+    setIsRegeneratingHistorical(false)
   }, [])
 
-  // Use job polling hook for historical analysis
+  // Use job polling hook for historical analysis (existing)
   const { progress: historicalProgress, message: historicalMessage } = useJobPolling({
     jobId: historicalJobId,
     onComplete: handleHistoricalComplete,
@@ -74,6 +154,7 @@ export default function UserHealthSummary() {
     pollInterval: 2000 // Poll every 2 seconds
   })
 
+  // Validate user
   const handleValidate = async () => {
     if (!userId.trim()) {
       setValidationMessage({ type: 'error', text: 'Please enter a member ID' })
@@ -111,35 +192,57 @@ export default function UserHealthSummary() {
     }
   }
 
+  // Submit summary generation job (instead of direct blocking generate)
   const handleGenerate = async () => {
     if (!userId.trim()) {
       setValidationMessage({ type: 'error', text: 'Please enter a member ID' })
       return
     }
 
-    setIsGenerating(true)
+    setIsGeneratingSummaryJob(true)
     setValidationMessage({
       type: 'info',
-      text: 'Generating health summary... This may take 1-2 minutes.'
+      text: 'Submitting summary generation job...'
     })
 
     try {
-      const result = await api.generateUserSummary(userId.trim())
-      setUserSummary(result)
-      setValidationMessage({
-        type: 'success',
-        text: '✓ Health summary generated successfully!'
-      })
+      const jobResponse = await api.submitSummaryJob(userId.trim())
+      setSummaryJobId(jobResponse.job_id)
+      // setValidationMessage({ type: 'info', text: 'Summary generation started...' })
     } catch (error) {
       setValidationMessage({
         type: 'error',
-        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}`
+        text: `Failed to submit job: ${error instanceof Error ? error.message : 'Unknown error'}`
       })
-    } finally {
-      setIsGenerating(false)
+      setIsGeneratingSummaryJob(false)
     }
   }
 
+  // Regenerate summary via job (force=true)
+  const handleRegenerateSummary = async () => {
+    if (!userId.trim()) return
+
+    setIsRegeneratingSummary(true)
+    setValidationMessage({
+      type: 'info',
+      text: 'Submitting summary regeneration job...'
+    })
+
+    try {
+      const jobResponse = await api.submitSummaryJob(userId.trim(), true)
+      setSummaryJobId(jobResponse.job_id)
+      setIsGeneratingSummaryJob(true)
+    } catch (error) {
+      setValidationMessage({
+        type: 'error',
+        text: `Failed to submit job: ${error instanceof Error ? error.message : 'Unknown error'}`
+      })
+      setIsRegeneratingSummary(false)
+      setIsGeneratingSummaryJob(false)
+    }
+  }
+
+  // Submit historical analysis job (existing)
   const handleGenerateHistorical = async () => {
     if (!userId.trim()) {
       setValidationMessage({ type: 'error', text: 'Please enter a member ID' })
@@ -162,38 +265,9 @@ export default function UserHealthSummary() {
     }
   }
 
-  const handleCopy = (text: string, label: string) => {
-    navigator.clipboard.writeText(text)
-    alert(`${label} copied to clipboard!`)
-  }
-
-  const handleRegenerateSummary = async () => {
-    if (!userId.trim()) return
-
-    setIsRegeneratingSummary(true)
-    setValidationMessage({
-      type: 'info',
-      text: 'Regenerating health summary... This may take 1-2 minutes.'
-    })
-
-    try {
-      const result = await api.generateUserSummary(userId.trim(), true) // Force regenerate
-      setUserSummary(result)
-      setValidationMessage({
-        type: 'success',
-        text: '✓ Health summary regenerated successfully!'
-      })
-    } catch (error) {
-      setValidationMessage({
-        type: 'error',
-        text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}`
-      })
-    } finally {
-      setIsRegeneratingSummary(false)
-    }
-  }
-
+  // Regenerate historical (existing)
   const handleRegenerateHistorical = async () => {
+
     if (!userId.trim()) return
 
     setIsRegeneratingHistorical(true)
@@ -216,6 +290,11 @@ export default function UserHealthSummary() {
     } finally {
       setIsRegeneratingHistorical(false)
     }
+  }
+
+  const handleCopy = (text: string, label: string) => {
+    navigator.clipboard.writeText(text)
+    alert(`${label} copied to clipboard!`)
   }
 
   return (
@@ -245,12 +324,12 @@ export default function UserHealthSummary() {
               }}
               onKeyPress={(e) => e.key === 'Enter' && handleValidate()}
               className="flex-1"
-              disabled={isGenerating}
+              disabled={isGeneratingSummaryJob || isGeneratingHistorical}
             />
             <Button
               onClick={handleValidate}
               variant="outline"
-              disabled={isValidating || isGenerating}
+              disabled={isValidating || isGeneratingSummaryJob || isGeneratingHistorical}
               className="min-w-[100px]"
             >
               {isValidating ? (
@@ -264,10 +343,10 @@ export default function UserHealthSummary() {
             </Button>
             <Button
               onClick={handleGenerate}
-              disabled={!isValid || isGenerating}
+              disabled={!isValid || isGeneratingSummaryJob || isGeneratingHistorical}
               className="min-w-[180px]"
             >
-              {isGenerating ? (
+              {isGeneratingSummaryJob ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   Generating...
@@ -360,55 +439,77 @@ export default function UserHealthSummary() {
                 </CardDescription>
               </div>
               <CacheStatusBadge
-                cached={userSummary.cached}
-                processingTime={userSummary.processing_time}
-                generatedAt={userSummary.generated_at}
+                cached={summaryMeta?.cached}
+                processingTime={summaryMeta?.processing_time}
+                generatedAt={summaryMeta?.generated_at}
                 onRegenerate={handleRegenerateSummary}
                 isRegenerating={isRegeneratingSummary}
               />
             </div>
           </CardHeader>
           <CardContent className="pt-6">
-            <div className="bg-gray-50 rounded-lg p-6 max-h-[600px] overflow-y-auto prose prose-sm max-w-none">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm, remarkBreaks]}
-                className="text-gray-800"
-                components={{
-                  h1: ({ node, ...props }) => <h1 className="text-2xl font-bold mt-6 mb-4 text-gray-900" {...props} />,
-                  h2: ({ node, ...props }) => <h2 className="text-xl font-semibold mt-5 mb-3 text-gray-900" {...props} />,
-                  h3: ({ node, ...props }) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800" {...props} />,
-                  p: ({ node, ...props }) => <p className="mb-3 leading-relaxed whitespace-pre-wrap" {...props} />,
-                  ul: ({ node, ...props }) => <ul className="list-disc list-outside ml-6 mb-3 space-y-2" {...props} />,
-                  ol: ({ node, ...props }) => <ol className="list-decimal list-outside ml-6 mb-3 space-y-2" {...props} />,
-                  li: ({ node, ...props }) => <li className="ml-0 leading-relaxed" {...props} />,
-                  strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
-                  em: ({ node, ...props }) => <em className="italic" {...props} />,
-                  code: ({ node, inline, ...props }: any) =>
-                    inline ? (
-                      <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono" {...props} />
-                    ) : (
-                      <code className="block bg-gray-200 p-3 rounded text-sm font-mono overflow-x-auto" {...props} />
-                    ),
-                  blockquote: ({ node, ...props }) => <blockquote className="border-l-4 border-blue-500 pl-4 italic my-3" {...props} />,
-                  table: ({ node, ...props }) => <table className="min-w-full border-collapse border border-gray-300 my-3" {...props} />,
-                  th: ({ node, ...props }) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
-                  td: ({ node, ...props }) => <td className="border border-gray-300 px-3 py-2" {...props} />,
-                }}
-              >
-                {userSummary.summary}
-              </ReactMarkdown>
-            </div>
+            {/* Show Progress when generating summary */}
+            {isGeneratingSummaryJob ? (
+              <div className="animate-slide-up p-6 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg">
+                <div className="flex items-center gap-3 mb-4">
+                  <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
+                  <div className="flex-1">
+                    <h4 className="font-semibold text-gray-900">Generating Health Summary</h4>
+                    <p className="text-sm text-gray-600">{summaryMessage}</p>
+                  </div>
+                  <span className="text-lg font-bold text-blue-600">{summaryProgress}%</span>
+                </div>
+                <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-500"
+                    style={{ width: `${summaryProgress}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="bg-gray-50 rounded-lg p-6 max-h-[600px] overflow-y-auto prose prose-sm max-w-none">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm, remarkBreaks]}
+                    className="text-gray-800"
+                    components={{
+                      h1: ({ node, ...props }) => <h1 className="text-2xl font-bold mt-6 mb-4 text-gray-900" {...props} />,
+                      h2: ({ node, ...props }) => <h2 className="text-xl font-semibold mt-5 mb-3 text-gray-900" {...props} />,
+                      h3: ({ node, ...props }) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800" {...props} />,
+                      p: ({ node, ...props }) => <p className="mb-3 leading-relaxed whitespace-pre-wrap" {...props} />,
+                      ul: ({ node, ...props }) => <ul className="list-disc list-outside ml-6 mb-3 space-y-2" {...props} />,
+                      ol: ({ node, ...props }) => <ol className="list-decimal list-outside ml-6 mb-3 space-y-2" {...props} />,
+                      li: ({ node, ...props }) => <li className="ml-0 leading-relaxed" {...props} />,
+                      strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
+                      em: ({ node, ...props }) => <em className="italic" {...props} />,
+                      code: ({ node, inline, ...props }: any) =>
+                        inline ? (
+                          <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono" {...props} />
+                        ) : (
+                          <code className="block bg-gray-200 p-3 rounded text-sm font-mono overflow-x-auto" {...props} />
+                        ),
+                      blockquote: ({ node, ...props }) => <blockquote className="border-l-4 border-blue-500 pl-4 italic my-3" {...props} />,
+                      table: ({ node, ...props }) => <table className="min-w-full border-collapse border border-gray-300 my-3" {...props} />,
+                      th: ({ node, ...props }) => <th className="border border-gray-300 px-3 py-2 bg-gray-100 font-semibold" {...props} />,
+                      td: ({ node, ...props }) => <td className="border border-gray-300 px-3 py-2" {...props} />,
+                    }}
+                  >
+                    {userSummary.summary}
+                  </ReactMarkdown>
+                </div>
 
-            <div className="mt-6 flex gap-3">
-              <Button
-                onClick={() => handleCopy(userSummary.summary, 'Summary')}
-                variant="outline"
-                className="flex items-center gap-2"
-              >
-                <FileText className="w-4 h-4" />
-                Copy Summary
-              </Button>
-            </div>
+                <div className="mt-6 flex gap-3">
+                  <Button
+                    onClick={() => handleCopy(userSummary.summary, 'Summary')}
+                    variant="outline"
+                    className="flex items-center gap-2"
+                  >
+                    <FileText className="w-4 h-4" />
+                    Copy Summary
+                  </Button>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
       )}
@@ -498,9 +599,9 @@ export default function UserHealthSummary() {
               </div>
               {userSummary?.historical_analysis && (
                 <CacheStatusBadge
-                  cached={userSummary.cached}
-                  processingTime={userSummary.processing_time}
-                  generatedAt={userSummary.generated_at}
+                  cached={historicalMeta?.cached}
+                  processingTime={historicalMeta?.processing_time}
+                  generatedAt={historicalMeta?.generated_at}
                   onRegenerate={handleRegenerateHistorical}
                   isRegenerating={isRegeneratingHistorical}
                 />
