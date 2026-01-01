@@ -39,6 +39,9 @@ class Summary(Base):
     summary_type: Mapped[str] = mapped_column(
         String(50), default="health_summary"
     )  # health_summary, follow_up, etc.
+    for_member: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )  # If summary is tailored for member
 
     # Processing metadata
     processing_status: Mapped[str] = mapped_column(
@@ -70,7 +73,9 @@ class Summary(Base):
 
     # Indexes and constraints
     __table_args__ = (
-        UniqueConstraint("member_id", "ticket_number", name="uq_member_ticket_summary"),
+        UniqueConstraint(
+            "member_id", "ticket_number", "for_member", name="uq_member_ticket_summary"
+        ),
         Index("ix_summaries_member_created", "member_id", "created_at"),
         Index("ix_summaries_ticket_status", "ticket_number", "processing_status"),
     )

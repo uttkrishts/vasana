@@ -17,7 +17,7 @@ from backend.core.agents.workers import (
 from backend.core.prompts import PROMPTS
 
 
-def build_supervisor(use_parallel: bool = True) -> Any:
+def build_supervisor(use_parallel: bool = True, for_member: bool = False) -> Any:
     """
     Build and return the supervisor agent with all worker tools.
 
@@ -35,7 +35,7 @@ def build_supervisor(use_parallel: bool = True) -> Any:
         timeout=settings.openai.timeout,
         max_retries=settings.openai.max_retries,
     )
-
+    prompt = PROMPTS["member_facing_summary"] if for_member else PROMPTS["supervisor"]
     if use_parallel:
         # Use parallel batch worker for significantly faster processing
         parallel_batch_tool = create_parallel_batch_worker()
@@ -48,7 +48,7 @@ def build_supervisor(use_parallel: bool = True) -> Any:
             model=supervisor_model,
             tools=[parallel_batch_tool, plan_tool, nutrition_tool, retrieve_tool],
             name="supervisor",
-            prompt=PROMPTS["supervisor"],
+            prompt=prompt,
         )
     else:
         # Original sequential processing (kept for compatibility)
@@ -72,7 +72,7 @@ def build_supervisor(use_parallel: bool = True) -> Any:
                 retrieve_tool,
             ],
             name="supervisor",
-            prompt=PROMPTS["supervisor"],
+            prompt=prompt,
         )
 
     return supervisor_agent

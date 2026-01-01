@@ -21,12 +21,14 @@ export default function UserHealthSummary() {
   const [summaryJobId, setSummaryJobId] = useState<string | null>(null)
   const [isGeneratingSummaryJob, setIsGeneratingSummaryJob] = useState(false)
   const [isRegeneratingSummary, setIsRegeneratingSummary] = useState(false)
+  const [isMemberFacing, setIsMemberFacing] = useState(false)
 
   // --- Historical generation state (existing) ---
   const [isGeneratingHistorical, setIsGeneratingHistorical] = useState(false)
   const [historicalJobId, setHistoricalJobId] = useState<string | null>(null)
   const [isRegeneratingHistorical, setIsRegeneratingHistorical] = useState(false)
 
+  const isMemberViewDisabled = !isValid || isGeneratingSummaryJob || isGeneratingHistorical
   const [userSummary, setUserSummary] = useState<UserSummaryResponse | null>(null)
   const [ticketCount, setTicketCount] = useState<number>(0)
   const [summaryMeta, setSummaryMeta] = useState<{
@@ -53,12 +55,12 @@ export default function UserHealthSummary() {
         } else {
           // If no summary yet, create one with just historical data
           return {
-        user_id: result.user_id,
-        latest_ticket: result.latest_ticket,
-        total_tickets: result.total_tickets,
-        summary: result.summary,
-        historical_analysis: '',
-        assessment_analyses: [],
+            user_id: result.user_id,
+            latest_ticket: result.latest_ticket,
+            total_tickets: result.total_tickets,
+            summary: result.summary,
+            historical_analysis: '',
+            assessment_analyses: [],
             status: 'success'
           }
         }
@@ -109,12 +111,12 @@ export default function UserHealthSummary() {
         } else {
           // If no summary yet, create one with just historical data
           return {
-        user_id: result.user_id,
-        latest_ticket: result.latest_ticket,
-        total_tickets: result.total_tickets,
-        summary: '',
-        historical_analysis: result.overall_analysis,
-        assessment_analyses: result.assessment_analyses,
+            user_id: result.user_id,
+            latest_ticket: result.latest_ticket,
+            total_tickets: result.total_tickets,
+            summary: '',
+            historical_analysis: result.overall_analysis,
+            assessment_analyses: result.assessment_analyses,
             status: 'success'
           }
         }
@@ -206,7 +208,7 @@ export default function UserHealthSummary() {
     })
 
     try {
-      const jobResponse = await api.submitSummaryJob(userId.trim())
+      const jobResponse = await api.submitSummaryJob(userId.trim(), false, isMemberFacing)
       setSummaryJobId(jobResponse.job_id)
       // setValidationMessage({ type: 'info', text: 'Summary generation started...' })
     } catch (error) {
@@ -229,7 +231,7 @@ export default function UserHealthSummary() {
     })
 
     try {
-      const jobResponse = await api.submitSummaryJob(userId.trim(), true)
+      const jobResponse = await api.submitSummaryJob(userId.trim(), true, isMemberFacing)
       setSummaryJobId(jobResponse.job_id)
       setIsGeneratingSummaryJob(true)
     } catch (error) {
@@ -341,6 +343,30 @@ export default function UserHealthSummary() {
                 'Validate'
               )}
             </Button>
+
+            {/* Patient-friendly mode pill */}
+            <button
+              type="button"
+              onClick={() => setIsMemberFacing(!isMemberFacing)}
+              disabled={isMemberViewDisabled}
+              className={`
+    px-3 py-1.5 rounded-full text-sm border transition-all
+    ${isMemberViewDisabled
+                  ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+                  : isMemberFacing
+                    ? 'bg-green-100 border-green-300 text-green-800'
+                    : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'
+                }
+  `}
+              title={
+                isMemberViewDisabled
+                  ? 'Cannot change view after validation or during generation'
+                  : 'Uses simplified language suitable for members'
+              }
+            >
+              Member-friendly {isMemberFacing && '✓'}
+            </button>
+            {/* Generate button */}
             <Button
               onClick={handleGenerate}
               disabled={!isValid || isGeneratingSummaryJob || isGeneratingHistorical}
@@ -359,8 +385,8 @@ export default function UserHealthSummary() {
 
           {validationMessage && (
             <div className={`p-4 rounded-lg flex items-start gap-3 ${validationMessage.type === 'success' ? 'bg-green-50 text-green-900 border border-green-200' :
-                validationMessage.type === 'error' ? 'bg-red-50 text-red-900 border border-red-200' :
-                  'bg-blue-50 text-blue-900 border border-blue-200'
+              validationMessage.type === 'error' ? 'bg-red-50 text-red-900 border border-red-200' :
+                'bg-blue-50 text-blue-900 border border-blue-200'
               }`}>
               {validationMessage.type === 'success' ? (
                 <CheckCircle2 className="w-5 h-5 mt-0.5 flex-shrink-0" />

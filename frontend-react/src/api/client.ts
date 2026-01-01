@@ -122,7 +122,8 @@ export const api = {
    */
   async submitUserSummaryJob(
     userId: string,
-    forceRegenerate = false
+    forceRegenerate = false,
+    for_member = false
   ): Promise<JobResponse> {
     const res = await fetchWithTimeout(`${API_BASE}/users/summary/generate-async`, {
       method: 'POST',
@@ -130,6 +131,7 @@ export const api = {
       body: JSON.stringify({
         user_id: userId,
         force_regenerate: forceRegenerate,
+        for_member: for_member,
         session_id: getSessionId(),
       }),
     })
@@ -151,8 +153,8 @@ export const api = {
    * Backwards-compatible alias so callers using `api.submitSummaryJob(...)`
    * (as in your component) will work.
    */
-  async submitSummaryJob(userId: string, forceRegenerate = false): Promise<JobResponse> {
-    return this.submitUserSummaryJob(userId, forceRegenerate)
+  async submitSummaryJob(userId: string, forceRegenerate = false, for_member = false): Promise<JobResponse> {
+    return this.submitUserSummaryJob(userId, forceRegenerate, for_member)
   },
 
   /**

@@ -16,23 +16,23 @@ The Health Summary System is a multi-agent AI system that generates comprehensiv
 │                      FastAPI Backend                        │
 │  ┌──────────────────────────────────────────────────────┐   │
 │  │              API Routes (/api/v1)                    │   │
-│  │  - /summary/generate  - /summary/stream             │   │
-│  │  - /chat              - /tickets/{id}/validate      │   │
+│  │  - /summary/generate  - /summary/stream              │   │
+│  │  - /chat              - /tickets/{id}/validate       │   │
 │  └──────────────┬───────────────────────────────────────┘   │
-│                 │                                            │
+│                 │                                           │
 │  ┌──────────────▼───────────────────────────────────────┐   │
 │  │          Orchestrator Layer                          │   │
 │  │  - Coordinates data flow                             │   │
 │  │  - Manages agent execution                           │   │
 │  └──────────────┬───────────────────────────────────────┘   │
-└─────────────────┼────────────────────────────────────────────┘
+└─────────────────┼───────────────────────────────────────────┘
                   │
     ┌─────────────┼─────────────┐
     │             │             │
-┌───▼───┐    ┌───▼───┐    ┌───▼───┐
-│ Data  │    │Agents │    │Config │
-│ Layer │    │ Layer │    │ Layer │
-└───────┘    └───────┘    └───────┘
+┌───▼───┐     ┌───▼───┐     ┌───▼───┐
+│ Data  │     │Agents │     │Config │
+│ Layer │     │ Layer │     │ Layer │
+└───────┘     └───────┘     └───────┘
 ```
 
 ## Component Details
@@ -106,7 +106,7 @@ Ticket Number → Ingestion → Raw Data → Formatter → Assessment Items
 
 **Agent Communication Flow**:
 ```
-Supervisor → Wellness Worker   ┐
+Supervisor → Wellness Worker    ┐
           → Behavior Worker     ├→ Collect Results → Plan Expert → Final Summary
           → Physical Worker     ┘
 ```

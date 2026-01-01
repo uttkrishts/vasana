@@ -20,11 +20,11 @@ class HealthSummaryOrchestrator:
         """Initialize the orchestrator."""
         self.supervisor = None
 
-    def _get_supervisor(self):
+    def _get_supervisor(self, for_member: bool = False):
         """Lazy load supervisor agent."""
         if self.supervisor is None:
             logger.info("Building supervisor agent...")
-            self.supervisor = build_supervisor()
+            self.supervisor = build_supervisor(for_member=for_member)
         return self.supervisor
 
     def generate_summary(
@@ -32,6 +32,7 @@ class HealthSummaryOrchestrator:
         ticket_number: int,
         member_id: str = None,
         force_generate: bool = False,
+        for_member: bool = False,
     ) -> str:
         """
         Generate a health summary for a ticket number.
@@ -76,7 +77,7 @@ class HealthSummaryOrchestrator:
         # Check if cached summary exists and is up-to-date
         if not force_generate:
             existing_summary = db_integration_service.summary_service.get_summary(
-                member_id, ticket_number
+                member_id, ticket_number, for_member
             )
             if existing_summary and existing_summary.source_data_hash == source_hash:
                 logger.info(
@@ -101,7 +102,7 @@ class HealthSummaryOrchestrator:
 
         # Step 4: Run through supervisor
         logger.info("Step 4: Processing through multi-agent system...")
-        supervisor = self._get_supervisor()
+        supervisor = self._get_supervisor(for_member=for_member)
 
         final_result = ""
         chunk_count = 0
@@ -171,6 +172,7 @@ class HealthSummaryOrchestrator:
                 summary_text=final_result,
                 source_data=raw_data,
                 processing_time=processing_time,
+                for_member=for_member,
             )
             logger.info(f"✅ Summary stored in database with ID: {stored_summary.id}")
         except Exception as e:

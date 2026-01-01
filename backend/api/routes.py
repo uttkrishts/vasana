@@ -32,6 +32,7 @@ class UserSummaryRequest(BaseModel):
 
     user_id: str = Field(description="User/Patient ID")
     force_regenerate: bool = False
+    for_member: bool = False
 
 
 class AssessmentAnalysis(BaseModel):
@@ -196,6 +197,8 @@ async def chat_with_user_summary(request: UserChatRequest) -> UserChatResponse:
         db_integration_service.chat_service.add_message(
             conversation_id=conversation.id, role="user", content=request.message
         )
+
+        db_integration_service.chat_service.generate_title_if_missing(conversation.id)
 
         # Send to chat agent — ticket_number intentionally omitted (passed as None)
         chat_agent = get_chat_agent()
@@ -373,7 +376,9 @@ async def generate_user_summary_async(request: UserSummaryRequest) -> JobRespons
         from backend.core.job_queue import enqueue_summary_job
 
         logger.info(f"Submitting summary generation job for user {request.user_id}")
-        job_id = enqueue_summary_job(request.user_id, request.force_regenerate)
+        job_id = enqueue_summary_job(
+            request.user_id, request.force_regenerate, request.for_member
+        )
 
         return JobResponse(
             job_id=job_id,

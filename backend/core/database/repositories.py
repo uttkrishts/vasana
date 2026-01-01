@@ -88,7 +88,7 @@ class SummaryRepository(BaseRepository):
         super().__init__(Summary)
 
     def get_by_member_and_ticket(
-        self, member_id: str, ticket_number: int
+        self, member_id: str, ticket_number: int, for_member: bool
     ) -> Optional[Summary]:
         """Get summary by member_id and ticket_number."""
         with get_cache_db_session_context() as db:
@@ -98,6 +98,7 @@ class SummaryRepository(BaseRepository):
                     and_(
                         Summary.member_id == member_id,
                         Summary.ticket_number == ticket_number,
+                        Summary.for_member == for_member,
                     )
                 )
                 .first()
@@ -121,7 +122,7 @@ class SummaryRepository(BaseRepository):
         with get_cache_db_session_context() as db:
             instance = (
                 db.query(Summary)
-                .filter(Summary.member_id == member_id)
+                .filter(Summary.member_id == member_id, Summary.for_member == False)
                 .order_by(desc(Summary.created_at))
                 .first()
             )
@@ -179,6 +180,7 @@ class SummaryRepository(BaseRepository):
                     and_(
                         Summary.member_id == member_id,
                         Summary.ticket_number == ticket_number,
+                        Summary.for_member == kwargs.get("for_member", False),
                     )
                 )
                 .first()

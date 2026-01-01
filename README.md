@@ -55,10 +55,14 @@ cp .env.example .env
 
 ```bash
 # Start the backend server
-python backend/main.py
+python run.py
 
 # Access the frontend
 # Open http://localhost:8000 in your browser
+
+#Start worker
+export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+rq worker summary historical --url redis://localhost:6379/0
 ```
 
 ## API Usage
