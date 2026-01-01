@@ -48,6 +48,7 @@ class SummaryService:
         summary_text: str,
         source_data: Dict[str, Any] = None,
         processing_time: float = None,
+        for_member: bool = False,
     ) -> Summary:
         """Create a new summary (or update if exists)."""
         try:
@@ -68,6 +69,7 @@ class SummaryService:
                 data_sources=serialized_source_data,
                 processing_time_seconds=processing_time,
                 processing_status="completed",
+                for_member=for_member,
             )
         except Exception as e:
             logger.error(
@@ -75,10 +77,14 @@ class SummaryService:
             )
             raise
 
-    def get_summary(self, member_id: str, ticket_number: int) -> Optional[Summary]:
+    def get_summary(
+        self, member_id: str, ticket_number: int, for_member: bool
+    ) -> Optional[Summary]:
         """Get a specific summary."""
         try:
-            return self.repo.get_by_member_and_ticket(member_id, ticket_number)
+            return self.repo.get_by_member_and_ticket(
+                member_id, ticket_number, for_member
+            )
         except Exception as e:
             logger.error(
                 f"Error getting summary for member {member_id}, ticket {ticket_number}: {e}"
@@ -223,6 +229,47 @@ class ChatService:
 
     def __init__(self):
         self.repo = chat_repo
+        from openai import OpenAI
+
+        self.llm = OpenAI()
+
+    def generate_title_if_missing(self, conversation_id: int):
+        conversation = self.repo.get_by_id(conversation_id)
+
+        # Already has a title → done
+        if conversation.conversation_title:
+            return conversation
+
+        # Fetch last few messages (you only need user messages)
+        messages = self.repo.get_conversation_messages(conversation_id)
+        user_messages = [m.content for m in messages if m.role == "user"]
+
+        # Need minimum 2–3 messages
+        if len(user_messages) < 2:
+            return conversation
+
+        # --- Generate title from OpenAI ---
+        prompt = (
+            "Generate a short (3–6 words) meaningful conversation title.\n"
+            "Rules:\n"
+            "- Do NOT include greetings.\n"
+            "- Do NOT reveal filenames.\n"
+            "- Do NOT include dates.\n"
+            "- Output ONLY the title.\n\n"
+            "User messages:\n" + "\n".join(user_messages)
+        )
+
+        result = self.llm.chat.completions.create(
+            model="gpt-5.1",
+            messages=[{"role": "user", "content": prompt}],
+        )
+        title = result.choices[0].message.content.strip()
+
+        # Save title
+        self.repo.update(conversation.id, conversation_title=title)
+        logger.info(f"Generated title for conversation {conversation_id}: {title}")
+        conversation.conversation_title = title
+        return conversation
 
     def get_or_create_conversation(
         self,
@@ -325,6 +372,7 @@ class DatabaseIntegrationService:
         summary_text: str,
         source_data: Dict[str, Any] = None,
         processing_time: float = None,
+        for_member: bool = False,
     ) -> Summary:
         """Store a generated summary in the database."""
         start_time = time.time()
@@ -335,6 +383,7 @@ class DatabaseIntegrationService:
                 summary_text=summary_text,
                 source_data=source_data,
                 processing_time=processing_time,
+                for_member=for_member,
             )
 
             storage_time = time.time() - start_time

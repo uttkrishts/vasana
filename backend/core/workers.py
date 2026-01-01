@@ -9,7 +9,9 @@ from rq import get_current_job
 logger = logging.getLogger(__name__)
 
 
-def generate_summary_task(user_id: str, force_regenerate: bool) -> dict:
+def generate_summary_task(
+    user_id: str, force_regenerate: bool, for_member: bool
+) -> dict:
     """
     Worker task to generate clinical summary.
     """
@@ -31,12 +33,13 @@ def generate_summary_task(user_id: str, force_regenerate: bool) -> dict:
         latest_ticket = tickets[0]["ticket_number"]
 
         orchestrator = get_orchestrator()
-        update_job_progress(job, 20, "🧠 Generating summary...")
+        update_job_progress(job, 15, "🧠 Generating summary...")
 
         latest_summary = orchestrator.generate_summary(
             latest_ticket,
             member_id=user_id,
             force_generate=force_regenerate,
+            for_member=for_member,
         )
 
         processing_time = round(time.time() - start_time, 2)

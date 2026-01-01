@@ -26,7 +26,7 @@ summary_queue = Queue("summary", connection=redis_conn)
 historical_queue = Queue("historical", connection=redis_conn)
 
 
-def enqueue_summary_job(user_id: str, force_regenerate: bool) -> str:
+def enqueue_summary_job(user_id: str, force_regenerate: bool, for_member: bool) -> str:
     """
     Enqueue a summary generation job.
 
@@ -42,6 +42,7 @@ def enqueue_summary_job(user_id: str, force_regenerate: bool) -> str:
         generate_summary_task,
         user_id,
         force_regenerate,
+        for_member,
         job_timeout="1h",  # 1 hour timeout
         result_ttl=86400,  # Keep result for 24 hours
         failure_ttl=86400,  # Keep failure info for 24 hours
