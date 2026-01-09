@@ -48,6 +48,7 @@ class HealthSummaryOrchestrator:
         """
         # Clear summary store for new request
         reset_summary_store()
+        cached = False
         logger.info("Summary store cleared for new request")
 
         logger.info(f"🚀 Starting summary generation for ticket {ticket_number}")
@@ -80,10 +81,11 @@ class HealthSummaryOrchestrator:
                 member_id, ticket_number, for_member
             )
             if existing_summary and existing_summary.source_data_hash == source_hash:
+                cached = True
                 logger.info(
                     f"✅ Found cached summary for ticket {ticket_number} (member: {member_id})"
                 )
-                return existing_summary.summary_text
+                return existing_summary.summary_text, cached
 
         logger.info(
             "No cached summary found or data has changed. Generating new summary..."
@@ -182,7 +184,7 @@ class HealthSummaryOrchestrator:
         logger.info(
             f"✅ Summary generation complete for ticket {ticket_number} (member: {member_id})"
         )
-        return final_result
+        return final_result, cached
 
 
 # Singleton instance

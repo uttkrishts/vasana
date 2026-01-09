@@ -34,6 +34,18 @@ class HistoricalAnalysisService:
             max_retries=settings.openai.max_retries,
         )
 
+        self._user_fetch_cache: Dict[str, Any] = {}
+
+        self._assessment_registry = {
+            "vitals": {"group": "ticket"},
+            "cpet": {"group": "ticket"},
+            "xray": {"group": "ticket"},
+            "ultrasound": {"group": "ticket"},
+            "physical_exam": {"group": "ticket"},
+            "lab_reports": {"group": "ticket"},
+            "hpa_results": {"group": "user"},
+        }
+
     def analyze_historical_trends(
         self,
         tickets: List[Dict[str, Any]],
@@ -107,6 +119,7 @@ class HistoricalAnalysisService:
                         }
                         for aa in assessment_analyses
                     ],
+                    "cached": True,
                 }
 
         logger.info(
@@ -135,6 +148,7 @@ class HistoricalAnalysisService:
                         data.get("ultrasound"),
                         data.get("peplan"),
                         data.get("lab_reports"),
+                        data.get("hpa_results"),
                     ]
                 )
 
@@ -247,6 +261,7 @@ class HistoricalAnalysisService:
         return {
             "overall_analysis": overall_analysis,
             "assessment_analyses": assessment_analyses,
+            "cached": False,
         }
 
     def _group_by_assessment(
@@ -303,6 +318,20 @@ class HistoricalAnalysisService:
             if labs and len(labs) > 0:
                 add("lab_reports", "Lab Reports", labs)
 
+            # HPA Results
+            hpa_results = t.get("hpa_results")
+            if hpa_results and isinstance(hpa_results, list):
+                for hpa in hpa_results:
+                    assessment_id = hpa.get("assessment_id")
+                    result = hpa.get("result")
+
+                    if not result:
+                        continue
+
+                    # Attach HPA to timeline using latest ticket context
+                    add("wellness", "HPA", result)
+
+        logger.debug(f"Grouped assessments: {list(grouped.keys())}")
         return grouped
 
     def _analyze_lab_reports_historical(self, lab_docs: List[Dict[str, Any]]) -> str:
@@ -319,8 +348,14 @@ class HistoricalAnalysisService:
         from backend.core.prompts.templates import HISTORICAL_LAB_ANALYSIS_PROMPT
 
         analysis = process_lab_documents(
-            lab_docs, prompt_instructions=HISTORICAL_LAB_ANALYSIS_PROMPT, multiple=True
+            lab_docs, prompt_instructions=HISTORICAL_LAB_ANALYSIS_PROMPT
         )
+        if isinstance(analysis, dict):
+            logger.debug(
+                f"[lab_reports] Analysis returned dict, extracting 'output' field"
+            )
+            return analysis.get("output", "")
+
         return analysis
 
     def _analyze_assessment_type(
