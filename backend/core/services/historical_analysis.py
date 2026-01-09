@@ -107,6 +107,7 @@ class HistoricalAnalysisService:
                         }
                         for aa in assessment_analyses
                     ],
+                    "cached": True,
                 }
 
         logger.info(
@@ -247,6 +248,7 @@ class HistoricalAnalysisService:
         return {
             "overall_analysis": overall_analysis,
             "assessment_analyses": assessment_analyses,
+            "cached": False,
         }
 
     def _group_by_assessment(

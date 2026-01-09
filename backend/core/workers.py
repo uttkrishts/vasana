@@ -35,7 +35,7 @@ def generate_summary_task(
         orchestrator = get_orchestrator()
         update_job_progress(job, 15, "🧠 Generating summary...")
 
-        latest_summary = orchestrator.generate_summary(
+        latest_summary, cached = orchestrator.generate_summary(
             latest_ticket,
             member_id=user_id,
             force_generate=force_regenerate,
@@ -53,7 +53,7 @@ def generate_summary_task(
             "summary": latest_summary or "",
             "historical_analysis": "",
             "status": "success",
-            "cached": False if force_regenerate else True,
+            "cached": cached,
             "processing_time": processing_time,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
@@ -101,6 +101,7 @@ def generate_historical_task(
                 "user_id": user_id,
                 "overall_analysis": "No tickets found for this user.",
                 "assessment_analyses": [],
+                "cached": False,
                 "status": "success",
             }
 
@@ -132,6 +133,7 @@ def generate_historical_task(
             result = {
                 "overall_analysis": "This is the user's first assessment. No historical data available for comparison.",
                 "assessment_analyses": [],
+                "cached": False,
             }
             update_job_progress(job, 100, "ℹ️ First assessment - no history")
 
@@ -141,7 +143,6 @@ def generate_historical_task(
             "latest_ticket": latest_ticket,
             "total_tickets": len(tickets),
             "status": "success",
-            "cached": False if force_regenerate else True,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "processing_time": round(time.time() - start_time, 2),
         }

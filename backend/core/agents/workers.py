@@ -1,7 +1,7 @@
 """Worker agents for specialized assessment analysis."""
 
 import asyncio
-import io
+import hashlib
 import json
 import logging
 from functools import partial
@@ -52,6 +52,26 @@ def run_worker_analysis_sync(
         }
 
 
+def generate_doc_hash(doc: dict) -> str:
+    raw = (
+        f"{doc.get('file_name','')}|{doc.get('ticket_number','')}|{doc.get('date','')}"
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def find_openai_file_by_hash(client: OpenAI, short_hash: str) -> str | None:
+    """
+    Search OpenAI uploaded files for a filename containing our hash.
+    """
+    files = client.files.list()
+
+    for f in files.data:
+        if short_hash in f.filename:
+            return f.id
+
+    return None
+
+
 def process_lab_documents(
     docs: List[Dict[str, Any]],
     prompt_instructions: str,
@@ -68,8 +88,6 @@ def process_lab_documents(
     """
 
     import io
-
-    from openai import OpenAI
 
     logger.warning("Processing lab documents...")
     store = get_summary_store()
@@ -92,25 +110,53 @@ def process_lab_documents(
                 logger.warning(f"Could not resolve PDF content for ref: {content_ref}")
                 continue
 
-            filename = doc.get("file_name", "lab_report.pdf")
-            logger.info(f"Uploading lab report to OpenAI: {filename}")
+            # Generate short metadata hash
+            short_hash = generate_doc_hash(doc)
+
+            # 🔍 Check OpenAI files
+            existing_file_id = find_openai_file_by_hash(client, short_hash)
+
+            if existing_file_id:
+                logger.info(
+                    f"✅ Reusing OpenAI file for {doc.get('file_name')} "
+                    f"(hash={short_hash})"
+                )
+
+                uploads.append(
+                    {
+                        "file_id": existing_file_id,
+                        "filename": doc.get("file_name"),
+                        "ticket": doc.get("ticket_number"),
+                        "date": doc.get("date"),
+                    }
+                )
+                continue
+
+            # ⬆️ Upload new file (hash embedded in filename)
+            original_name = doc.get("file_name", "lab_report.pdf")
+            filename = f"{short_hash}__{original_name}"
+
+            logger.info(f"⬆️ Uploading lab report to OpenAI: {filename}")
 
             pdf_file = io.BytesIO(pdf_content)
             pdf_file.name = filename
 
-            file_resp = client.files.create(file=pdf_file, purpose="assistants")
+            file_resp = client.files.create(
+                file=pdf_file,
+                purpose="assistants",
+            )
 
             uploads.append(
                 {
                     "file_id": file_resp.id,
-                    "filename": filename,
+                    "filename": original_name,
                     "ticket": doc.get("ticket_number"),
                     "date": doc.get("date"),
                 }
             )
 
         except Exception as e:
-            logger.error(f"Failed to upload {doc.get('file_name')}: {e}")
+            logger.error(f"Failed to process {doc.get('file_name')}: {e}")
 
     if not uploads:
         return "No documents available for analysis."
