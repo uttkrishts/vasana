@@ -4,7 +4,8 @@ Retrieves all relevant data from the database based on ticket number.
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import psycopg2
@@ -20,8 +21,17 @@ logger = logging.getLogger(__name__)
 REQUIRED_CPET_LABELS = ("INTERPRETATION", "AEROBIC FITNESS", "EKG SUMMARY")
 
 
+@dataclass(frozen=True)
+class TicketContext:
+    ticket_number: int
+    user_id: int
+
+
 class DataIngestionPipeline:
     """Pipeline for ingesting all ticket-related health assessment data."""
+
+    _ticket_context_cache: Dict[int, TicketContext] = {}
+    _user_data_cache: Dict[int, Dict[str, Any]] = {}
 
     def __init__(self, schema: str = None):
         """
@@ -72,40 +82,36 @@ class DataIngestionPipeline:
             cur.execute(sql, params or ())
             return [dict(row) for row in cur.fetchall()]
 
-    def validate_ticket_exists(self, ticket_number: int) -> bool:
-        """
-        Check if a ticket exists in the database.
+    def fetch_ticket_context(self, conn, ticket_number: int) -> TicketContext:
+        # ---- CACHE CHECK ----
+        cached = self._ticket_context_cache.get(ticket_number)
+        if cached:
+            logger.debug(f"[cache] TicketContext fetched for ticket {ticket_number}")
+            return cached
 
-        Args:
-            ticket_number: Ticket number to validate
-
-        Returns:
-            True if ticket exists, False otherwise
-        """
-        logger.info(f"Validating ticket {ticket_number}...")
+        logger.debug(f"[cache] TicketContext created for ticket {ticket_number}")
 
         s = self.schema
         sql = f"""
-            SELECT ticket_number
+            SELECT ticket_number, user_id
             FROM {s}.tickets
             WHERE ticket_number = %s
             LIMIT 1;
         """
 
-        try:
-            with self.get_connection() as conn:
-                df = self.fetch_dataframe(conn, sql, (ticket_number,))
-                exists = not df.empty
+        results = self.fetch_dict(conn, sql, (ticket_number,))
+        if not results:
+            raise ValueError(f"Ticket {ticket_number} does not exist")
 
-            if exists:
-                logger.info(f"✅ Ticket {ticket_number} exists")
-            else:
-                logger.warning(f"⚠️  Ticket {ticket_number} does not exist")
+        row = results[0]
+        ctx = TicketContext(
+            ticket_number=row["ticket_number"],
+            user_id=row["user_id"],
+        )
 
-            return exists
-        except Exception as e:
-            logger.error(f"❌ Error validating ticket {ticket_number}: {e}")
-            return False
+        # ---- STORE IN CACHE ----
+        self._ticket_context_cache[ticket_number] = ctx
+        return ctx
 
     def fetch_vitals(self, conn, ticket_number: int) -> Optional[Dict[str, Any]]:
         """Fetch vitals data for a ticket."""
@@ -299,6 +305,26 @@ class DataIngestionPipeline:
         logger.warning(f"[documents] No data found for ticket {ticket_number}")
         return None
 
+    def fetch_hpa_results(self, conn, user_id: int):
+        logger.info(f"[HPA] Fetching HPA results for user {user_id}")
+        s = self.schema
+        sql = f"""
+            SELECT DISTINCT ON (assessment_id)
+                assessment_id, result
+            FROM {s}.user_assessment_results
+            WHERE user_id = %s
+              AND assessment_id BETWEEN 3 AND 9
+              AND completed_at IS NOT NULL
+            ORDER BY assessment_id, completed_at DESC;
+        """
+        rows = self.fetch_dict(conn, sql, (user_id,))
+
+        if rows:
+            logger.info(f"[HPA] Found {len(rows)} assessment result(s)")
+            return rows
+        logger.warning(f"[HPA] No HPA results found for user {user_id}")
+        return None
+
     def ingest_ticket_data(
         self, ticket_number: int, fields: Optional[List[str]] = None
     ) -> Dict[str, Any]:
@@ -320,44 +346,56 @@ class DataIngestionPipeline:
         """
         logger.info(f"🚀 Starting data ingestion for ticket {ticket_number}")
 
-        # Validate ticket exists
-        if not self.validate_ticket_exists(ticket_number):
-            raise ValueError(f"Ticket {ticket_number} does not exist in the database.")
-
-        # Normalize fields
         fields = fields or []
-        fetch_all = not fields  # True when None or empty list
 
-        field_mapping = {
-            "vitals": self.fetch_vitals,
-            "xray": self.fetch_xray,
-            "ultrasound": self.fetch_ultrasound,
-            "peplan": self.fetch_peplan,
-            "cpet_summary": self.fetch_cpet_summary,
-            "lab_reports": self.fetch_documents,
+        field_mapping: Dict[str, Tuple[str, Any]] = {
+            "vitals": ("ticket", self.fetch_vitals),
+            "xray": ("ticket", self.fetch_xray),
+            "ultrasound": ("ticket", self.fetch_ultrasound),
+            "peplan": ("ticket", self.fetch_peplan),
+            "cpet_summary": ("ticket", self.fetch_cpet_summary),
+            "lab_reports": ("ticket", self.fetch_documents),
+            "hpa_results": ("user", self.fetch_hpa_results),
         }
         try:
             with self.get_connection() as conn:
                 conn.set_session(readonly=True, autocommit=True)
 
-                # Fetch all data including lab report documents
-                # Note: Document PDF processing is now handled by the lab_report_worker agent
-                data = {"ticket_number": ticket_number}
+                ctx = self.fetch_ticket_context(conn, ticket_number)
 
-                # Determine which fields to fetch
-                categories_to_fetch = (
-                    list(field_mapping.keys()) if fetch_all else fields
-                )
+                data: Dict[str, Any] = {"ticket_number": ctx.ticket_number}
 
-                for field in categories_to_fetch:
-                    fetcher = field_mapping.get(field)
+                to_fetch = field_mapping.keys() if not fields else fields
 
-                    if not fetcher:
-                        logger.warning(f"⚠️ Unknown field skipped: {field}")
+                for field in to_fetch:
+                    if field not in field_mapping:
+                        logger.warning(f"Unknown field skipped: {field}")
                         continue
 
-                    logger.info(f"📥 Fetching {field} for ticket {ticket_number}")
-                    data[field] = fetcher(conn, ticket_number)
+                    id_type, fetcher = field_mapping[field]
+
+                    if id_type == "ticket":
+                        # ✅ Ticket-based: always fetch
+                        data[field] = fetcher(conn, ctx.ticket_number)
+
+                    else:
+                        # ✅ User-based: fetch ONCE per user
+                        if ctx.user_id not in self._user_data_cache:
+                            logger.info(
+                                f"[user-cache] fetching {field} for user {ctx.user_id}"
+                            )
+                            self._user_data_cache[ctx.user_id] = {}
+
+                        if field not in self._user_data_cache[ctx.user_id]:
+                            self._user_data_cache[ctx.user_id][field] = fetcher(
+                                conn, ctx.user_id
+                            )
+                        else:
+                            logger.info(
+                                f"[user-cache] reusing {field} for user {ctx.user_id}"
+                            )
+
+                        data[field] = self._user_data_cache[ctx.user_id][field]
 
             logger.info(f"✅ Data ingestion complete for ticket {ticket_number}")
             return data
@@ -398,23 +436,19 @@ class DataIngestionPipeline:
         return None
 
 
-# Convenience function for quick data retrieval
-def fetch_ticket_data(
-    ticket_number: int, fields: Optional[List[str]] = None, schema: str = None
-) -> Dict[str, Any]:
+def fetch_ticket_data(ticket_number: int, fields: Optional[List[str]] = None):
     """
     Convenience function to fetch all data for a ticket.
 
     Args:
         ticket_number: Ticket number to fetch
         fields: List of fields to fetch (None or [] → fetch all).
-        schema: Optional database schema (defaults to settings)
 
     Returns:
         Dictionary containing ticket_number and requested field data.
     """
-    pipeline = DataIngestionPipeline(schema=schema)
-    return pipeline.ingest_ticket_data(ticket_number, fields=fields)
+    pipeline = DataIngestionPipeline()
+    return pipeline.ingest_ticket_data(ticket_number, fields)
 
 
 def fetch_vasana_type(user_id: int, schema: str = None) -> Optional[str]:

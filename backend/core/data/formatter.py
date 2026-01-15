@@ -37,6 +37,24 @@ def make_serializable(data):
         return serialize_value(data)
 
 
+def normalize_hpa_name(assessment_id: int) -> str:
+    """
+    Map HPA assessment IDs to human-readable names.
+    Safe default ensures future assessments won't break analysis.
+    """
+    mapping = {
+        3: "stress presence",
+        4: "sleep quality",
+        5: "happiness levels",
+        6: "quality of life",
+        7: "alcohol consumption",
+        8: "social support",
+        9: "anxiety severity",
+    }
+
+    return mapping.get(assessment_id, f"HPA Assessment {assessment_id}")
+
+
 class AssessmentDataFormatter:
     """Formatter for converting raw ticket data into assessment items."""
 
@@ -227,7 +245,7 @@ class AssessmentDataFormatter:
             return None
 
         return {
-            "assessment_type": "wellness",
+            "assessment_type": "physical",
             "assessment_name": "physical_examination_plan",
             "payload": make_serializable(peplan_data),
         }
@@ -280,6 +298,48 @@ class AssessmentDataFormatter:
         }
 
     @staticmethod
+    def format_hpa_results(hpa_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Format HPA (Health Psychological Assessment) results into a structured assessment item.
+        """
+        if not hpa_results or len(hpa_results) == 0:
+            return None
+
+        formatted_items = []
+
+        for row in hpa_results:
+            assessment_id = row.get("assessment_id")
+            raw_result = row.get("result")
+
+            if not raw_result:
+                continue
+
+            try:
+                parsed_result = json.loads(raw_result)
+            except Exception:
+                logger.warning(
+                    f"[HPA] Failed to parse result for assessment_id {assessment_id}"
+                )
+                continue
+
+            assessment_name = normalize_hpa_name(assessment_id)
+
+            formatted_items.append(
+                {
+                    "assessment_type": "wellness",
+                    "assessment_name": assessment_name,
+                    "payload": parsed_result,
+                }
+            )
+
+        if formatted_items:
+            logger.info(f" ✓ Formatted {len(formatted_items)} HPA assessment(s)")
+        else:
+            logger.warning(" ⚠ No valid HPA assessments after formatting")
+
+        return formatted_items
+
+    @staticmethod
     def format_all_data(raw_data: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
         Format all ingested ticket data into assessment items.
@@ -322,6 +382,12 @@ class AssessmentDataFormatter:
                 "documents",
                 lambda: AssessmentDataFormatter.format_documents(
                     raw_data.get("lab_reports")
+                ),
+            ),
+            (
+                "hpa_results",
+                lambda: AssessmentDataFormatter.format_hpa_results(
+                    raw_data.get("hpa_results")
                 ),
             ),
         ]

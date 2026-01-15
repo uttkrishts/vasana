@@ -77,7 +77,6 @@ def process_lab_documents(
     prompt_instructions: str,
     openai_model: str = "gpt-4.1",
     temperature: float = 0.2,
-    multiple: bool = False,
     return_metadata: bool = True,
 ):
     """
@@ -97,6 +96,7 @@ def process_lab_documents(
     # 1. Upload PDF(s)
     # ---------------------------
     uploads = []
+    multiple = len(docs) > 1
 
     for doc in docs:
         try:
@@ -387,7 +387,6 @@ def create_lab_report_worker() -> Any:
                 prompt_instructions=PROMPTS["lab_report_worker"],
                 openai_model="gpt-4.1",
                 temperature=settings.openai.temperature_worker,
-                multiple=False,
                 return_metadata=True,
             )
 
@@ -596,7 +595,6 @@ def create_parallel_batch_worker() -> Any:
                 worker_fn = partial(
                     process_lab_documents,
                     prompt_instructions=PROMPTS["lab_report_worker"],
-                    multiple=False,
                     return_metadata=False,
                 )
                 lab_results = run_parallel(
