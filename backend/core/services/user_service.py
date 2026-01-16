@@ -1,8 +1,9 @@
 """
-Service for user-based ticket retrieval and historical health analysis.
+Service for event-based user validation and assessment checks.
 """
 
 import logging
+from datetime import datetime
 from typing import Any, Dict, List
 
 import psycopg2
@@ -46,129 +47,122 @@ class UserService:
             cur.execute(sql, params or ())
             return [dict(row) for row in cur.fetchall()]
 
-    def get_user_tickets(self, user_id: str) -> List[Dict[str, Any]]:
+    def resolve_event_schedule_by_event_id(self, event_id: int) -> Dict[str, Any]:
         """
-        Fetch all tickets for a given user.
+        Resolve event_schedule details for a given event_id.
 
         Args:
-            user_id: User/Patient ID to fetch tickets for
+            event_id: Master event identifier provided by the user
 
         Returns:
-            List of tickets sorted by date (newest first)
+            Dict containing event_schedule_id, event_id,
+            event_timing_start_date, event_timing_end_date
 
         Raises:
-            ValueError: If user doesn't exist or has no tickets
+            ValueError: If no event schedule exists
         """
-        logger.info(f"Fetching tickets for user {user_id}...")
-
         s = self.schema
-        # Query tickets - adjust the column name based on your schema
-        # Common column names: user_id, patient_id, user_id, patientid
         sql = f"""
-            SELECT ticket_number, ticket_date
-            FROM {s}.tickets
-            WHERE CAST(user_id AS TEXT) = %s
-            ORDER BY ticket_date DESC
+            SELECT
+                id AS event_schedule_id,
+                event_timing_start_date,
+                event_timing_end_date
+            FROM {s}.event_schedule
+            WHERE event_id = %s
+            LIMIT 1
         """
+        with self.get_connection() as conn:
+            rows = self.fetch_dict(conn, sql, (event_id,))
 
-        try:
-            with self.get_connection() as conn:
-                conn.set_session(readonly=True, autocommit=True)
-                tickets = self.fetch_dict(conn, sql, (str(user_id),))
+        if not rows:
+            raise ValueError(f"No event schedule found for event id {event_id}")
 
-            if not tickets:
-                raise ValueError(f"No tickets found for user {user_id}")
+        event = rows[0]
 
-            logger.info(f"✅ Found {len(tickets)} ticket(s) for user {user_id}")
-            return tickets
+        if not event["event_timing_start_date"] or not event["event_timing_end_date"]:
+            raise ValueError("Event start or end date is missing")
 
-        except psycopg2.Error as e:
-            logger.error(f"❌ Database error fetching tickets for user {user_id}: {e}")
-            raise e
-        except Exception as e:
-            logger.exception(f"❌ Error fetching tickets for user {user_id}")
-            raise
+        return event
 
-    def get_latest_ticket(self, user_id: str) -> int:
+    def validate_event_member(self, event_schedule_id: int, user_id: str) -> None:
         """
-        Get the latest ticket number for a user.
+        Validate that the user belongs to the given event schedule.
 
-        Args:
-            user_id: User/Patient ID
-
-        Returns:
-            Latest ticket number
+        Raises:
+            ValueError: If user is not linked to the event
         """
-        logger.info(f"Fetching latest ticket for user {user_id}...")
-
-        # Query tickets - adjust the column name based on your schema
-        # Common column names: user_id, patient_id, user_id, patientid
+        s = self.schema
         sql = f"""
-            SELECT ticket_number
-            FROM {self.schema}.tickets
-            WHERE user_id = %s
-            ORDER BY ticket_date DESC
+            SELECT 1
+            FROM {s}.member_event_schedule
+            WHERE event_schedule_id = %s
+              AND CAST(user_id AS TEXT) = %s
             LIMIT 1
         """
 
-        try:
-            with self.get_connection() as conn:
-                conn.set_session(readonly=True, autocommit=True)
-                latest_ticket = self.fetch_dict(conn, sql, (str(user_id),))
+        with self.get_connection() as conn:
+            rows = self.fetch_dict(conn, sql, (event_schedule_id, str(user_id)))
 
-            if not latest_ticket:
-                raise ValueError(f"No tickets found for user {user_id}")
-
-            logger.info(f"✅ Found latest ticket for user {user_id}")
-            return latest_ticket[0]["ticket_number"]
-
-        except psycopg2.Error as e:
-            logger.error(
-                f"❌ Database error fetching latest ticket for user {user_id}: {e}"
+        if not rows:
+            raise ValueError(
+                f"User {user_id} is not linked to event id {event_schedule_id}"
             )
-            raise e
-        except Exception as e:
-            logger.exception(f"❌ Error fetching latest ticket for user {user_id}")
-            raise
 
-    def validate_user_exists(self, user_id: str) -> bool:
+    def count_assessments_in_event_window(
+        self,
+        user_id: str,
+        start_dt: datetime,
+        end_dt: datetime,
+    ) -> int:
         """
-        Check if a user exists in the database.
-
-        Args:
-            user_id: User/Patient ID to validate
-
-        Returns:
-            True if user exists, False otherwise
+        Count assessments completed by the user within the event window.
         """
-        logger.info(f"Validating user {user_id}...")
-
         s = self.schema
         sql = f"""
-            SELECT DISTINCT user_id
-            FROM {s}.tickets
+            SELECT COUNT(*) AS count
+            FROM {s}.user_assessment_results
             WHERE CAST(user_id AS TEXT) = %s
-            LIMIT 1
+              AND completed_at BETWEEN %s AND %s
         """
 
-        try:
-            with self.get_connection() as conn:
-                conn.set_session(readonly=True, autocommit=True)
-                results = self.fetch_dict(conn, sql, (str(user_id),))
-                exists = len(results) > 0
+        with self.get_connection() as conn:
+            rows = self.fetch_dict(conn, sql, (str(user_id), start_dt, end_dt))
+        return rows[0]["count"] if rows else 0
 
-            if exists:
-                logger.info(f"✅ User {user_id} exists")
-            else:
-                logger.warning(f"⚠️  User {user_id} does not exist")
+    def validate_event_and_user(
+        self,
+        event_id: int,
+        user_id: str,
+    ) -> Dict[str, Any]:
+        """
+        Validate user for an event and check assessment completion.
 
-            return exists
-        except Exception as e:
-            logger.error(f"❌ Error validating user {user_id}: {e}")
-            return False
+        Flow:
+        1. Resolve event schedule using event_id
+        2. Validate user membership
+        3. Count assessments within event window
+        """
+        event = self.resolve_event_schedule_by_event_id(event_id)
+        self.validate_event_member(
+            event_schedule_id=event["event_schedule_id"],
+            user_id=user_id,
+        )
+
+        assessment_count = self.count_assessments_in_event_window(
+            user_id=user_id,
+            start_dt=event["event_timing_start_date"],
+            end_dt=event["event_timing_end_date"],
+        )
+        return {
+            "event_id": event_id,
+            "event_schedule_id": event["event_schedule_id"],
+            "event_start": event["event_timing_start_date"],
+            "event_end": event["event_timing_end_date"],
+            "assessment_count": assessment_count,
+            "has_assessment": assessment_count > 0,
+        }
 
 
-# Convenience function
 def get_user_service(schema: str = None) -> UserService:
     """
     Get an instance of the UserService.

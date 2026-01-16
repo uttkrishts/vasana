@@ -96,49 +96,84 @@ class UserChatResponse(BaseModel):
     status: str = "success"
 
 
+class ValidateUserRequest(BaseModel):
+    """
+    Payload for validating a user against an event.
+    """
+
+    user_id: str
+    event_id: int
+
+
 class ValidateUserResponse(BaseModel):
     """Response model for user validation."""
 
     user_id: str = Field(description="User/Patient ID")
+    event_id: int | None = Field(description="Event ID given by the user")
+    event_schedule_id: int | None = Field(
+        description="Event schedule ID associated with the user"
+    )
+    has_assessment: bool = Field(description="Whether the user has any assessments")
+    assessment_count: int = Field(description="Number of assessments for the user")
     is_valid: bool = Field(description="Whether the user exists")
-    ticket_count: int = Field(description="Number of tickets associated with the user")
     message: str = Field(description="Validation message")
 
 
-@router.get("/users/{user_id}/validate", response_model=ValidateUserResponse)
-async def validate_user(user_id: str) -> ValidateUserResponse:
+@router.post(
+    "/users/validate",
+    response_model=ValidateUserResponse,
+)
+async def validate_user(payload: ValidateUserRequest):
     """
-    Validate if a user exists in the database.
+    Validate whether a user belongs to an event and has completed
+    any assessments within the event time window.
 
-    Args:
-        user_id: User/Patient ID to validate
+    Payload:
+        user_id: User identifier
+        event_id: Event identifier
 
     Returns:
-        Validation result with ticket count
+        ValidateUserResponse
     """
     try:
         user_service = get_user_service()
-        is_valid = user_service.validate_user_exists(user_id)
 
-        ticket_count = 0
-        if is_valid:
-            tickets = user_service.get_user_tickets(user_id)
-            ticket_count = len(tickets)
-
-        return ValidateUserResponse(
-            user_id=user_id,
-            is_valid=is_valid,
-            ticket_count=ticket_count,
-            message=(
-                f"User found with {ticket_count} ticket(s)"
-                if is_valid
-                else "User not found"
-            ),
+        result = user_service.validate_event_and_user(
+            event_id=payload.event_id,
+            user_id=payload.user_id,
         )
 
-    except Exception as e:
-        logger.exception(f"Error validating user {user_id}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return ValidateUserResponse(
+            user_id=payload.user_id,
+            event_id=payload.event_id,
+            event_schedule_id=result["event_schedule_id"],
+            is_valid=True,
+            has_assessment=result["has_assessment"],
+            assessment_count=result["assessment_count"],
+            message="User is valid for the event",
+        )
+
+    except ValueError as e:
+        return ValidateUserResponse(
+            user_id=payload.user_id,
+            event_id=payload.event_id,
+            event_schedule_id=None,
+            is_valid=False,
+            has_assessment=False,
+            assessment_count=0,
+            message=str(e),
+        )
+
+    except Exception:
+        logger.exception(
+            "Unexpected error validating user %s for event %s",
+            payload.user_id,
+            payload.event_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error",
+        )
 
 
 @router.post("/users/chat", response_model=UserChatResponse)
