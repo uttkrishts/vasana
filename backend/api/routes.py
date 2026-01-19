@@ -33,6 +33,7 @@ class UserSummaryRequest(BaseModel):
     user_id: str = Field(description="User/Patient ID")
     force_regenerate: bool = False
     for_member: bool = False
+    event_id: str = Field(description="event ID for event-based summaries")
 
 
 class AssessmentAnalysis(BaseModel):
@@ -97,39 +98,38 @@ class UserChatResponse(BaseModel):
 
 
 class ValidateUserRequest(BaseModel):
-    """
-    Payload for validating a user against an event.
-    """
+    """Request payload for validating a user against an event."""
 
-    user_id: str
-    event_id: int
+    user_id: str = Field(description="User / member identifier")
+    event_id: str = Field(description="Event identifier")
 
 
 class ValidateUserResponse(BaseModel):
-    """Response model for user validation."""
+    """Response model for event-based user validation."""
 
-    user_id: str = Field(description="User/Patient ID")
-    event_id: int | None = Field(description="Event ID given by the user")
-    event_schedule_id: int | None = Field(
-        description="Event schedule ID associated with the user"
+    user_id: str = Field(description="User / member identifier")
+    event_id: str | None = Field(description="Event ID provided by the user")
+    event_schedule_id: int | None = Field(description="Resolved event schedule ID")
+
+    has_ticket: bool = Field(
+        description="Whether the user has any tickets during the event window"
     )
-    has_assessment: bool = Field(description="Whether the user has any assessments")
-    assessment_count: int = Field(description="Number of assessments for the user")
-    is_valid: bool = Field(description="Whether the user exists")
-    message: str = Field(description="Validation message")
+    ticket_count: int = Field(
+        description="Number of tickets created by the user during the event window"
+    )
+
+    is_valid: bool = Field(description="Whether the user is valid for the given event")
+    message: str = Field(description="Validation status message")
 
 
-@router.post(
-    "/users/validate",
-    response_model=ValidateUserResponse,
-)
+@router.post("/users/validate", response_model=ValidateUserResponse)
 async def validate_user(payload: ValidateUserRequest):
     """
-    Validate whether a user belongs to an event and has completed
-    any assessments within the event time window.
+    Validate whether a user belongs to an event and has created
+    any tickets during the event time window.
 
     Payload:
-        user_id: User identifier
+        user_id: User / member identifier
         event_id: Event identifier
 
     Returns:
@@ -145,30 +145,33 @@ async def validate_user(payload: ValidateUserRequest):
 
         return ValidateUserResponse(
             user_id=payload.user_id,
-            event_id=payload.event_id,
+            event_id=str(payload.event_id),
             event_schedule_id=result["event_schedule_id"],
             is_valid=True,
-            has_assessment=result["has_assessment"],
-            assessment_count=result["assessment_count"],
-            message="User is valid for the event",
+            has_ticket=result["has_ticket"],
+            ticket_count=result["ticket_count"],
+            message=(
+                "User is valid for the event"
+                if result["ticket_count"] > 0
+                else "User has no tickets during the event"
+            ),
         )
 
     except ValueError as e:
         return ValidateUserResponse(
             user_id=payload.user_id,
-            event_id=payload.event_id,
+            event_id=str(payload.event_id),
             event_schedule_id=None,
             is_valid=False,
-            has_assessment=False,
-            assessment_count=0,
+            has_ticket=False,
+            ticket_count=0,
             message=str(e),
         )
 
     except Exception:
         logger.exception(
-            "Unexpected error validating user %s for event %s",
-            payload.user_id,
-            payload.event_id,
+            f"Unexpected error validating user {payload.user_id} "
+            f"for event {payload.event_id}"
         )
         raise HTTPException(
             status_code=500,
@@ -277,98 +280,6 @@ async def chat_with_user_summary(request: UserChatRequest) -> UserChatResponse:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/users/summary/generate", response_model=UserSummaryResponse)
-async def generate_user_summary(request: UserSummaryRequest) -> UserSummaryResponse:
-    """
-    Generate a comprehensive health summary for a user's latest ticket.
-    Historical analysis should be requested separately via /users/summary/historical endpoint.
-
-    Args:
-        request: User summary request with user ID
-
-    Returns:
-        Latest summary (without historical analysis)
-    """
-    try:
-        logger.info(f"Received user summary request for user {request.user_id}")
-
-        # Get user service
-        user_service = get_user_service()
-
-        # Get all tickets for the user
-        tickets = user_service.get_user_tickets(request.user_id)
-
-        if not tickets:
-            raise HTTPException(
-                status_code=404, detail=f"No tickets found for user {request.user_id}"
-            )
-
-        # Get latest ticket number
-        latest_ticket = tickets[0]["ticket_number"]
-        logger.info(f"Latest ticket for user {request.user_id}: {latest_ticket}")
-
-        # Check if we have cached summary first (unless force regenerate)
-        if not request.force_regenerate:
-            # Try to get cached summary from database
-            from backend.core.services.database_service import db_integration_service
-
-            cached_summary = db_integration_service.summary_service.get_summary(
-                request.user_id, latest_ticket
-            )
-
-            if cached_summary:
-                logger.info(
-                    f"Returning cached summary for user {request.user_id}, ticket {latest_ticket}"
-                )
-                return UserSummaryResponse(
-                    user_id=request.user_id,
-                    latest_ticket=latest_ticket,
-                    total_tickets=len(tickets),
-                    summary=cached_summary.summary_text,
-                    historical_analysis="",  # Empty by default, use /historical endpoint to generate
-                    status="success",
-                    cached=True,
-                    processing_time=cached_summary.processing_time_seconds,
-                    generated_at=(
-                        cached_summary.created_at.isoformat()
-                        if cached_summary.created_at
-                        else None
-                    ),
-                )
-
-        # Generate new summary
-        import time
-
-        start_time = time.time()
-        latest_summary = get_orchestrator().generate_summary(
-            latest_ticket,
-            member_id=request.user_id,
-            force_generate=request.force_regenerate,
-        )
-        processing_time = time.time() - start_time
-
-        return UserSummaryResponse(
-            user_id=request.user_id,
-            latest_ticket=latest_ticket,
-            total_tickets=len(tickets),
-            summary=latest_summary,
-            historical_analysis="",  # Empty by default, use /historical endpoint to generate
-            status="success",
-            cached=False,
-            processing_time=processing_time,
-            generated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
-        )
-
-    except HTTPException:
-        raise
-    except ValueError as e:
-        logger.error(f"Validation error: {e}")
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        logger.exception(f"Error generating user summary for {request.user_id}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 # ============================================================================
 # JOB-BASED ASYNC ENDPOINTS (Redis Queue)
 # ============================================================================
@@ -412,7 +323,10 @@ async def generate_user_summary_async(request: UserSummaryRequest) -> JobRespons
 
         logger.info(f"Submitting summary generation job for user {request.user_id}")
         job_id = enqueue_summary_job(
-            request.user_id, request.force_regenerate, request.for_member
+            request.user_id,
+            request.force_regenerate,
+            request.for_member,
+            request.event_id,
         )
 
         return JobResponse(
@@ -440,7 +354,9 @@ async def generate_historical_async(request: UserSummaryRequest) -> JobResponse:
         from backend.core.job_queue import enqueue_historical_job
 
         logger.info(f"Submitting historical analysis job for user {request.user_id}")
-        job_id = enqueue_historical_job(request.user_id, request.force_regenerate)
+        job_id = enqueue_historical_job(
+            request.user_id, request.force_regenerate, event_id=request.event_id
+        )
 
         return JobResponse(
             job_id=job_id,

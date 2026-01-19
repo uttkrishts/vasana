@@ -26,7 +26,9 @@ summary_queue = Queue("summary", connection=redis_conn)
 historical_queue = Queue("historical", connection=redis_conn)
 
 
-def enqueue_summary_job(user_id: str, force_regenerate: bool, for_member: bool) -> str:
+def enqueue_summary_job(
+    user_id: str, force_regenerate: bool, for_member: bool, event_id: str
+) -> str:
     """
     Enqueue a summary generation job.
 
@@ -43,6 +45,7 @@ def enqueue_summary_job(user_id: str, force_regenerate: bool, for_member: bool) 
         user_id,
         force_regenerate,
         for_member,
+        event_id,
         job_timeout="1h",  # 1 hour timeout
         result_ttl=86400,  # Keep result for 24 hours
         failure_ttl=86400,  # Keep failure info for 24 hours
@@ -53,7 +56,10 @@ def enqueue_summary_job(user_id: str, force_regenerate: bool, for_member: bool) 
 
 
 def enqueue_historical_job(
-    user_id: str, force_regenerate: bool, latest_summary: Optional[str] = None
+    user_id: str,
+    force_regenerate: bool,
+    event_id: str,
+    latest_summary: Optional[str] = None,
 ) -> str:
     """
     Enqueue a historical analysis job.
@@ -71,6 +77,7 @@ def enqueue_historical_job(
         generate_historical_task,
         user_id,
         force_regenerate,
+        event_id,
         latest_summary,
         job_timeout="1h",  # 1 hour timeout
         result_ttl=86400,  # Keep result for 24 hours

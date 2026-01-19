@@ -47,7 +47,60 @@ class UserService:
             cur.execute(sql, params or ())
             return [dict(row) for row in cur.fetchall()]
 
-    def resolve_event_schedule_by_event_id(self, event_id: int) -> Dict[str, Any]:
+    def get_user_tickets(
+        self,
+        user_id: str,
+        event_id: int,
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetch all tickets created by a user during the given event.
+
+        Args:
+            user_id: User / patient identifier
+            event_id: Event identifier
+
+        Returns:
+            List of ticket records sorted by ticket_date (newest first)
+
+        Raises:
+            ValueError: If event or tickets are not found
+        """
+        logger.info(f"Fetching tickets for user {user_id} for event {event_id}")
+
+        # Resolve event → start/end dates
+        event = self.resolve_event_schedule_by_event_id(event_id)
+
+        s = self.schema
+        sql = f"""
+            SELECT
+                ticket_number,
+                ticket_date
+            FROM {s}.tickets
+            WHERE CAST(user_id AS TEXT) = %s
+            AND ticket_date BETWEEN %s AND %s
+            ORDER BY ticket_date DESC
+        """
+
+        with self.get_connection() as conn:
+            tickets = self.fetch_dict(
+                conn,
+                sql,
+                (
+                    str(user_id),
+                    event["event_timing_start_date"],
+                    event["event_timing_end_date"],
+                ),
+            )
+
+        if not tickets:
+            raise ValueError(
+                f"No tickets found for user {user_id} during event {event_id}"
+            )
+
+        logger.info(f"✅ Found {len(tickets)} ticket(s) for event {event_id}")
+        return tickets
+
+    def resolve_event_schedule_by_event_id(self, event_id: str) -> Dict[str, Any]:
         """
         Resolve event_schedule details for a given event_id.
 
@@ -61,6 +114,7 @@ class UserService:
         Raises:
             ValueError: If no event schedule exists
         """
+        logger.info(f"Resolving event schedule for event id {event_id}")
         s = self.schema
         sql = f"""
             SELECT
@@ -72,10 +126,10 @@ class UserService:
             LIMIT 1
         """
         with self.get_connection() as conn:
-            rows = self.fetch_dict(conn, sql, (event_id,))
+            rows = self.fetch_dict(conn, sql, (str(event_id),))
 
         if not rows:
-            raise ValueError(f"No event schedule found for event id {event_id}")
+            raise ValueError(f"No event schedule found for event {event_id}")
 
         event = rows[0]
 
@@ -91,6 +145,9 @@ class UserService:
         Raises:
             ValueError: If user is not linked to the event
         """
+        logger.info(
+            f"Validating user {user_id} for event schedule id {event_schedule_id}"
+        )
         s = self.schema
         sql = f"""
             SELECT 1
@@ -105,28 +162,41 @@ class UserService:
 
         if not rows:
             raise ValueError(
-                f"User {user_id} is not linked to event id {event_schedule_id}"
+                f"User {user_id} is not linked to event {event_schedule_id}"
             )
 
-    def count_assessments_in_event_window(
+    def count_tickets_in_event_window(
         self,
         user_id: str,
         start_dt: datetime,
         end_dt: datetime,
     ) -> int:
         """
-        Count assessments completed by the user within the event window.
+        Count tickets created by the user within the event window.
+
+        Args:
+            user_id: User / member identifier
+            start_dt: Event start datetime
+            end_dt: Event end datetime
+
+        Returns:
+            Number of tickets created during the event period
         """
+        logger.info(
+            f"Counting tickets for user {user_id} between {start_dt} and {end_dt}"
+        )
+
         s = self.schema
         sql = f"""
             SELECT COUNT(*) AS count
-            FROM {s}.user_assessment_results
+            FROM {s}.tickets
             WHERE CAST(user_id AS TEXT) = %s
-              AND completed_at BETWEEN %s AND %s
+            AND ticket_date BETWEEN %s AND %s
         """
 
         with self.get_connection() as conn:
             rows = self.fetch_dict(conn, sql, (str(user_id), start_dt, end_dt))
+
         return rows[0]["count"] if rows else 0
 
     def validate_event_and_user(
@@ -135,31 +205,35 @@ class UserService:
         user_id: str,
     ) -> Dict[str, Any]:
         """
-        Validate user for an event and check assessment completion.
+        Validate user for an event and check ticket activity.
 
         Flow:
         1. Resolve event schedule using event_id
         2. Validate user membership
-        3. Count assessments within event window
+        3. Count tickets created within event window
         """
+        logger.info(f"Validating event {event_id} for user {user_id}")
+
         event = self.resolve_event_schedule_by_event_id(event_id)
+
         self.validate_event_member(
             event_schedule_id=event["event_schedule_id"],
             user_id=user_id,
         )
 
-        assessment_count = self.count_assessments_in_event_window(
+        ticket_count = self.count_tickets_in_event_window(
             user_id=user_id,
             start_dt=event["event_timing_start_date"],
             end_dt=event["event_timing_end_date"],
         )
+
         return {
             "event_id": event_id,
             "event_schedule_id": event["event_schedule_id"],
             "event_start": event["event_timing_start_date"],
             "event_end": event["event_timing_end_date"],
-            "assessment_count": assessment_count,
-            "has_assessment": assessment_count > 0,
+            "ticket_count": ticket_count,
+            "has_ticket": ticket_count > 0,
         }
 
 

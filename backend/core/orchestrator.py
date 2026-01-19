@@ -31,6 +31,7 @@ class HealthSummaryOrchestrator:
         self,
         ticket_number: int,
         member_id: str = None,
+        event_id: int | None = None,
         force_generate: bool = False,
         for_member: bool = False,
     ) -> str:
@@ -78,7 +79,7 @@ class HealthSummaryOrchestrator:
         # Check if cached summary exists and is up-to-date
         if not force_generate:
             existing_summary = db_integration_service.summary_service.get_summary(
-                member_id, ticket_number, for_member
+                member_id, ticket_number, for_member, event_id
             )
             if existing_summary and existing_summary.source_data_hash == source_hash:
                 cached = True
@@ -175,6 +176,7 @@ class HealthSummaryOrchestrator:
                 source_data=raw_data,
                 processing_time=processing_time,
                 for_member=for_member,
+                event_id=event_id,
             )
             logger.info(f"✅ Summary stored in database with ID: {stored_summary.id}")
         except Exception as e:
