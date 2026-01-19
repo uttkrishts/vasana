@@ -52,6 +52,7 @@ class HistoricalAnalysisService:
         latest_summary: str,
         member_id: str = None,
         force_regenerate: bool = False,
+        event_id: str = None,
     ) -> Dict[str, Any]:
         """
         Analyze historical health trends by assessment type across all tickets.
@@ -93,7 +94,9 @@ class HistoricalAnalysisService:
 
         if not force_regenerate:
             existing_analysis = (
-                db_integration_service.historical_service.get_latest_analysis(member_id)
+                db_integration_service.historical_service.get_latest_analysis(
+                    member_id, event_id
+                )
             )
             if existing_analysis and set(existing_analysis.tickets_analyzed) == set(
                 tickets_analyzed
@@ -246,6 +249,7 @@ class HistoricalAnalysisService:
                 tickets_analyzed=tickets_analyzed,
                 assessment_analyses=assessment_analyses,
                 processing_time=processing_time,
+                event_id=event_id,
                 analysis_period_start=datetime.fromtimestamp(
                     start_time, tz=timezone.utc
                 ),

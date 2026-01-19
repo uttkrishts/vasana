@@ -88,7 +88,7 @@ class SummaryRepository(BaseRepository):
         super().__init__(Summary)
 
     def get_by_member_and_ticket(
-        self, member_id: str, ticket_number: int, for_member: bool
+        self, member_id: str, ticket_number: int, for_member: bool, event_id: str
     ) -> Optional[Summary]:
         """Get summary by member_id and ticket_number."""
         with get_cache_db_session_context() as db:
@@ -99,6 +99,7 @@ class SummaryRepository(BaseRepository):
                         Summary.member_id == member_id,
                         Summary.ticket_number == ticket_number,
                         Summary.for_member == for_member,
+                        Summary.event_id == event_id,
                     )
                 )
                 .first()
@@ -234,12 +235,17 @@ class HistoricalAnalysisRepository(BaseRepository):
             )
             return detach_from_session(db, instances)
 
-    def get_latest_analysis(self, member_id: str) -> Optional[HistoricalAnalysis]:
+    def get_latest_analysis(
+        self, member_id: str, event_id: str
+    ) -> Optional[HistoricalAnalysis]:
         """Get the latest historical analysis for a member."""
         with get_cache_db_session_context() as db:
             instance = (
                 db.query(HistoricalAnalysis)
-                .filter(HistoricalAnalysis.member_id == member_id)
+                .filter(
+                    HistoricalAnalysis.member_id == member_id,
+                    HistoricalAnalysis.event_id == event_id,
+                )
                 .order_by(desc(HistoricalAnalysis.created_at))
                 .first()
             )
@@ -299,7 +305,8 @@ class HistoricalAnalysisRepository(BaseRepository):
             # Delete all existing analyses for this member
             # This cascades to delete related assessment_analyses
             db.query(HistoricalAnalysis).filter(
-                HistoricalAnalysis.member_id == member_id
+                HistoricalAnalysis.member_id == member_id,
+                HistoricalAnalysis.event_id == kwargs.get("event_id"),
             ).delete()
 
             # Create new analysis
