@@ -44,7 +44,10 @@ class DataIngestionPipeline:
         self.schema = schema or settings.database.db_schema
         self.conn_params = settings.database.psycopg2_connection_params
         self.s3_service = S3Service()
-        self.qb = create_query_builder(schema=self.schema)
+
+    def _get_qb(self):
+        """Get a fresh query builder instance."""
+        return create_query_builder(schema=self.schema)
 
     def get_connection(self):
         """Get a database connection."""
@@ -59,9 +62,9 @@ class DataIngestionPipeline:
 
         logger.debug(f"[cache] TicketContext created for ticket {ticket_number}")
 
-        # Build query using query builder
+        # Build query using local query builder
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("tickets")
             .select("ticket_number", "user_id")
             .where("ticket_number = %s", ticket_number)
@@ -87,7 +90,7 @@ class DataIngestionPipeline:
         logger.info(f"[vitals] Fetching data for ticket {ticket_number}...")
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("vitals")
             .select("*")
             .where("ticket_number = %s", ticket_number)
@@ -109,7 +112,7 @@ class DataIngestionPipeline:
         logger.info(f"[xray] Fetching data for ticket {ticket_number}...")
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("xray")
             .select("*")
             .where("ticket_number = %s", ticket_number)
@@ -132,7 +135,7 @@ class DataIngestionPipeline:
 
         # First get ultrasound main data
         us_sql, us_params = (
-            self.qb.reset()
+            self._get_qb()
             .table("ultrasound")
             .select("*")
             .where("ticket_number = %s", ticket_number)
@@ -151,7 +154,7 @@ class DataIngestionPipeline:
         # Fetch descriptions
         if ultrasound_ids:
             desc_sql, desc_params = (
-                self.qb.reset()
+                self._get_qb()
                 .table("ultrasound_description")
                 .select("*")
                 .where_in("ultrasound_id", ultrasound_ids)
@@ -179,7 +182,7 @@ class DataIngestionPipeline:
         logger.info(f"[peplan] Fetching data for ticket {ticket_number}...")
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("peplan_description")
             .select("*")
             .where("ticket_number = %s", ticket_number)
@@ -203,7 +206,7 @@ class DataIngestionPipeline:
         upper_labels = [lab.upper() for lab in REQUIRED_CPET_LABELS]
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("sum6000")
             .select("*")
             .where("ticket_number = %s", ticket_number)
@@ -238,7 +241,7 @@ class DataIngestionPipeline:
         logger.info(f"[documents] Fetching data for ticket {ticket_number}...")
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("documents")
             .select("*")
             .where("ticket_number = %s", ticket_number)
@@ -311,7 +314,7 @@ class DataIngestionPipeline:
         logger.info(f"[HPA] Fetching HPA results for user {user_id}")
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("user_assessment_results")
             .select("assessment_id", "result")
             .distinct(on=["assessment_id"])
@@ -425,7 +428,7 @@ class DataIngestionPipeline:
         logger.info(f"[vasana_type] Fetching Vasana type for user ID {user_id}...")
 
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("user_assessment_results")
             .select("result")
             .where("user_id = %s", user_id)

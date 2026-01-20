@@ -27,7 +27,10 @@ class UserService:
         """
         self.schema = schema or settings.database.db_schema
         self.conn_params = settings.database.psycopg2_connection_params
-        self.qb = create_query_builder(schema=self.schema)
+
+    def _get_qb(self):
+        """Get a fresh query builder instance."""
+        return create_query_builder(schema=self.schema)
 
     def get_connection(self):
         """Get a database connection."""
@@ -57,12 +60,14 @@ class UserService:
             + (f" for event {event_id}" if event_id else "")
         )
 
-        query = self.qb.reset().table("tickets").select("ticket_number", "ticket_date")
+        qb = self._get_qb()
+        query = qb.table("tickets").select("ticket_number", "ticket_date")
         query.where("CAST(user_id AS TEXT) = %s", str(user_id))
 
         # Filter by event date range if event_id provided
         if event_id:
             try:
+                # This call creates its own QB instance now, safe to call
                 event = self.resolve_event_schedule_by_event_id(event_id)
                 query.where(
                     "ticket_date BETWEEN %s AND %s",
@@ -71,9 +76,6 @@ class UserService:
                 )
             except Exception as e:
                 logger.warning(f"Could not resolve event {event_id}: {e}")
-                # Continue without date filtering or raise?
-                # User specifically asked for event, so raising might be better
-                # but let's stick to base reusability -> rely on user_id
                 raise
 
         sql, params = query.order_by("ticket_date DESC").build_select()
@@ -86,8 +88,6 @@ class UserService:
             if event_id:
                 msg += f" during event {event_id}"
             logger.warning(msg)
-            # Return empty list instead of raising error for clearer flow?
-            # Original raised ValueError, keeping consistency
             raise ValueError(msg)
 
         logger.info(f"✅ Found {len(tickets)} ticket(s)")
@@ -109,9 +109,9 @@ class UserService:
         """
         logger.info(f"Resolving event schedule for event id {event_id}")
 
-        # Build query using query builder
+        # Build query using local query builder
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("event_schedule")
             .select(
                 "id AS event_schedule_id",
@@ -145,9 +145,9 @@ class UserService:
             f"Validating user {user_id} for event schedule id {event_schedule_id}"
         )
 
-        # Build query using query builder
+        # Build query using local query builder
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("member_event_schedule")
             .select("1")
             .where("event_schedule_id = %s", event_schedule_id)
@@ -185,9 +185,9 @@ class UserService:
             f"Counting tickets for user {user_id} between {start_dt} and {end_dt}"
         )
 
-        # Build query using query builder
+        # Build query using local query builder
         sql, params = (
-            self.qb.reset()
+            self._get_qb()
             .table("tickets")
             .where("CAST(user_id AS TEXT) = %s", str(user_id))
             .where("ticket_date BETWEEN %s AND %s", start_dt, end_dt)
