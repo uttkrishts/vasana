@@ -19,20 +19,9 @@ from backend.core.database.models import (
     HistoricalAnalysis,
     Summary,
 )
+from backend.core.utils.serialization import serialize_for_json
 
 logger = logging.getLogger(__name__)
-
-
-def serialize_for_json(obj):
-    """Serialize objects for JSON storage, handling datetime objects."""
-    if isinstance(obj, datetime):
-        return obj.isoformat()
-    elif isinstance(obj, dict):
-        return {key: serialize_for_json(value) for key, value in obj.items()}
-    elif isinstance(obj, list):
-        return [serialize_for_json(item) for item in obj]
-    else:
-        return obj
 
 
 class SummaryService:
@@ -194,7 +183,7 @@ class HistoricalAnalysisService:
             raise
 
     def get_latest_analysis(
-        self, member_id: str, event_id: str
+        self, member_id: str, event_id: Optional[str] = None
     ) -> Optional[HistoricalAnalysis]:
         """Get the latest historical analysis for a member."""
         try:

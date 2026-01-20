@@ -7,9 +7,10 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
 
 from backend.config.settings import settings
+from backend.core.database.query_builder import create_query_builder
+from backend.core.utils.database import fetch_dict, fetch_one_dict
 
 logger = logging.getLogger(__name__)
 
@@ -26,78 +27,70 @@ class UserService:
         """
         self.schema = schema or settings.database.db_schema
         self.conn_params = settings.database.psycopg2_connection_params
+        self.qb = create_query_builder(schema=self.schema)
 
     def get_connection(self):
         """Get a database connection."""
         return psycopg2.connect(**self.conn_params)
 
-    def fetch_dict(self, conn, sql: str, params: tuple = None) -> List[Dict[str, Any]]:
-        """
-        Execute SQL query and return results as list of dictionaries.
-
-        Args:
-            conn: Database connection
-            sql: SQL query string
-            params: Query parameters
-
-        Returns:
-            List of dictionaries with query results
-        """
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, params or ())
-            return [dict(row) for row in cur.fetchall()]
-
     def get_user_tickets(
         self,
         user_id: str,
-        event_id: int,
+        event_id: int = None,
     ) -> List[Dict[str, Any]]:
         """
-        Fetch all tickets created by a user during the given event.
+        Fetch all tickets created by a user.
+        If event_id is provided, filters by event date range.
 
         Args:
             user_id: User / patient identifier
-            event_id: Event identifier
+            event_id: Optional Event identifier for date filtering
 
         Returns:
             List of ticket records sorted by ticket_date (newest first)
 
         Raises:
-            ValueError: If event or tickets are not found
+            ValueError: If tickets are not found
         """
-        logger.info(f"Fetching tickets for user {user_id} for event {event_id}")
+        logger.info(
+            f"Fetching tickets for user {user_id}"
+            + (f" for event {event_id}" if event_id else "")
+        )
 
-        # Resolve event → start/end dates
-        event = self.resolve_event_schedule_by_event_id(event_id)
+        query = self.qb.reset().table("tickets").select("ticket_number", "ticket_date")
+        query.where("CAST(user_id AS TEXT) = %s", str(user_id))
 
-        s = self.schema
-        sql = f"""
-            SELECT
-                ticket_number,
-                ticket_date
-            FROM {s}.tickets
-            WHERE CAST(user_id AS TEXT) = %s
-            AND ticket_date BETWEEN %s AND %s
-            ORDER BY ticket_date DESC
-        """
-
-        with self.get_connection() as conn:
-            tickets = self.fetch_dict(
-                conn,
-                sql,
-                (
-                    str(user_id),
+        # Filter by event date range if event_id provided
+        if event_id:
+            try:
+                event = self.resolve_event_schedule_by_event_id(event_id)
+                query.where(
+                    "ticket_date BETWEEN %s AND %s",
                     event["event_timing_start_date"],
                     event["event_timing_end_date"],
-                ),
-            )
+                )
+            except Exception as e:
+                logger.warning(f"Could not resolve event {event_id}: {e}")
+                # Continue without date filtering or raise?
+                # User specifically asked for event, so raising might be better
+                # but let's stick to base reusability -> rely on user_id
+                raise
+
+        sql, params = query.order_by("ticket_date DESC").build_select()
+
+        with self.get_connection() as conn:
+            tickets = fetch_dict(conn, sql, params)
 
         if not tickets:
-            raise ValueError(
-                f"No tickets found for user {user_id} during event {event_id}"
-            )
+            msg = f"No tickets found for user {user_id}"
+            if event_id:
+                msg += f" during event {event_id}"
+            logger.warning(msg)
+            # Return empty list instead of raising error for clearer flow?
+            # Original raised ValueError, keeping consistency
+            raise ValueError(msg)
 
-        logger.info(f"✅ Found {len(tickets)} ticket(s) for event {event_id}")
+        logger.info(f"✅ Found {len(tickets)} ticket(s)")
         return tickets
 
     def resolve_event_schedule_by_event_id(self, event_id: str) -> Dict[str, Any]:
@@ -115,23 +108,26 @@ class UserService:
             ValueError: If no event schedule exists
         """
         logger.info(f"Resolving event schedule for event id {event_id}")
-        s = self.schema
-        sql = f"""
-            SELECT
-                id AS event_schedule_id,
-                event_timing_start_date,
-                event_timing_end_date
-            FROM {s}.event_schedule
-            WHERE event_id = %s
-            LIMIT 1
-        """
+
+        # Build query using query builder
+        sql, params = (
+            self.qb.reset()
+            .table("event_schedule")
+            .select(
+                "id AS event_schedule_id",
+                "event_timing_start_date",
+                "event_timing_end_date",
+            )
+            .where("event_id = %s", str(event_id))
+            .limit(1)
+            .build_select()
+        )
+
         with self.get_connection() as conn:
-            rows = self.fetch_dict(conn, sql, (str(event_id),))
+            event = fetch_one_dict(conn, sql, params)
 
-        if not rows:
+        if not event:
             raise ValueError(f"No event schedule found for event {event_id}")
-
-        event = rows[0]
 
         if not event["event_timing_start_date"] or not event["event_timing_end_date"]:
             raise ValueError("Event start or end date is missing")
@@ -148,19 +144,22 @@ class UserService:
         logger.info(
             f"Validating user {user_id} for event schedule id {event_schedule_id}"
         )
-        s = self.schema
-        sql = f"""
-            SELECT 1
-            FROM {s}.member_event_schedule
-            WHERE event_schedule_id = %s
-              AND CAST(user_id AS TEXT) = %s
-            LIMIT 1
-        """
+
+        # Build query using query builder
+        sql, params = (
+            self.qb.reset()
+            .table("member_event_schedule")
+            .select("1")
+            .where("event_schedule_id = %s", event_schedule_id)
+            .where("CAST(user_id AS TEXT) = %s", str(user_id))
+            .limit(1)
+            .build_select()
+        )
 
         with self.get_connection() as conn:
-            rows = self.fetch_dict(conn, sql, (event_schedule_id, str(user_id)))
+            result = fetch_one_dict(conn, sql, params)
 
-        if not rows:
+        if not result:
             raise ValueError(
                 f"User {user_id} is not linked to event {event_schedule_id}"
             )
@@ -186,18 +185,19 @@ class UserService:
             f"Counting tickets for user {user_id} between {start_dt} and {end_dt}"
         )
 
-        s = self.schema
-        sql = f"""
-            SELECT COUNT(*) AS count
-            FROM {s}.tickets
-            WHERE CAST(user_id AS TEXT) = %s
-            AND ticket_date BETWEEN %s AND %s
-        """
+        # Build query using query builder
+        sql, params = (
+            self.qb.reset()
+            .table("tickets")
+            .where("CAST(user_id AS TEXT) = %s", str(user_id))
+            .where("ticket_date BETWEEN %s AND %s", start_dt, end_dt)
+            .build_count()
+        )
 
         with self.get_connection() as conn:
-            rows = self.fetch_dict(conn, sql, (str(user_id), start_dt, end_dt))
+            result = fetch_one_dict(conn, sql, params)
 
-        return rows[0]["count"] if rows else 0
+        return result["count"] if result else 0
 
     def validate_event_and_user(
         self,
