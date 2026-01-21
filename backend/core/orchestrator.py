@@ -31,7 +31,7 @@ class HealthSummaryOrchestrator:
         self,
         ticket_number: int,
         member_id: str = None,
-        event_id: int | None = None,
+        event_id: str | None = None,
         force_generate: bool = False,
         for_member: bool = False,
     ) -> str:

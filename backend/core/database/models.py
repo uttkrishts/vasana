@@ -99,7 +99,6 @@ class HistoricalAnalysis(Base):
     analysis_type: Mapped[str] = mapped_column(
         String(50), default="comprehensive"
     )  # comprehensive, targeted, etc.
-    event_id: Mapped[str] = mapped_column(String(100), nullable=False)
     # Analysis metadata
     tickets_analyzed: Mapped[List[int]] = mapped_column(
         JSON, nullable=False

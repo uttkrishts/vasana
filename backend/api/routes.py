@@ -33,7 +33,9 @@ class UserSummaryRequest(BaseModel):
     user_id: str = Field(description="User/Patient ID")
     force_regenerate: bool = False
     for_member: bool = False
-    event_id: str = Field(description="event ID for event-based summaries")
+    event_id: Optional[str] = Field(
+        description="event ID for event-based summaries", default=None
+    )
 
 
 class AssessmentAnalysis(BaseModel):
@@ -354,9 +356,7 @@ async def generate_historical_async(request: UserSummaryRequest) -> JobResponse:
         from backend.core.job_queue import enqueue_historical_job
 
         logger.info(f"Submitting historical analysis job for user {request.user_id}")
-        job_id = enqueue_historical_job(
-            request.user_id, request.force_regenerate, event_id=request.event_id
-        )
+        job_id = enqueue_historical_job(request.user_id, request.force_regenerate)
 
         return JobResponse(
             job_id=job_id,

@@ -9,11 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import psycopg2
-from psycopg2.extras import RealDictCursor
 
 from backend.config.settings import settings
 from backend.core.agents.summary_store import get_summary_store
+from backend.core.database.query_builder import create_query_builder
 from backend.core.services.s3_service import S3Service
+from backend.core.utils.database import fetch_dataframe, fetch_dict, fetch_one_dict
 
 logger = logging.getLogger(__name__)
 
@@ -44,43 +45,13 @@ class DataIngestionPipeline:
         self.conn_params = settings.database.psycopg2_connection_params
         self.s3_service = S3Service()
 
+    def _get_qb(self):
+        """Get a fresh query builder instance."""
+        return create_query_builder(schema=self.schema)
+
     def get_connection(self):
         """Get a database connection."""
         return psycopg2.connect(**self.conn_params)
-
-    def fetch_dataframe(self, conn, sql: str, params: tuple = None) -> pd.DataFrame:
-        """
-        Execute SQL query and return results as DataFrame.
-
-        Args:
-            conn: Database connection
-            sql: SQL query string
-            params: Query parameters
-
-        Returns:
-            DataFrame with query results
-        """
-        with conn.cursor() as cur:
-            cur.execute(sql, params or ())
-            colnames = [desc[0] for desc in cur.description]
-            rows = cur.fetchall()
-        return pd.DataFrame(rows, columns=colnames)
-
-    def fetch_dict(self, conn, sql: str, params: tuple = None) -> List[Dict[str, Any]]:
-        """
-        Execute SQL query and return results as list of dictionaries.
-
-        Args:
-            conn: Database connection
-            sql: SQL query string
-            params: Query parameters
-
-        Returns:
-            List of dictionaries with query results
-        """
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, params or ())
-            return [dict(row) for row in cur.fetchall()]
 
     def fetch_ticket_context(self, conn, ticket_number: int) -> TicketContext:
         # ---- CACHE CHECK ----
@@ -91,19 +62,20 @@ class DataIngestionPipeline:
 
         logger.debug(f"[cache] TicketContext created for ticket {ticket_number}")
 
-        s = self.schema
-        sql = f"""
-            SELECT ticket_number, user_id
-            FROM {s}.tickets
-            WHERE ticket_number = %s
-            LIMIT 1;
-        """
+        # Build query using local query builder
+        sql, params = (
+            self._get_qb()
+            .table("tickets")
+            .select("ticket_number", "user_id")
+            .where("ticket_number = %s", ticket_number)
+            .limit(1)
+            .build_select()
+        )
 
-        results = self.fetch_dict(conn, sql, (ticket_number,))
-        if not results:
+        row = fetch_one_dict(conn, sql, params)
+        if not row:
             raise ValueError(f"Ticket {ticket_number} does not exist")
 
-        row = results[0]
         ctx = TicketContext(
             ticket_number=row["ticket_number"],
             user_id=row["user_id"],
@@ -115,11 +87,18 @@ class DataIngestionPipeline:
 
     def fetch_vitals(self, conn, ticket_number: int) -> Optional[Dict[str, Any]]:
         """Fetch vitals data for a ticket."""
-        s = self.schema
-        sql = f"SELECT * FROM {s}.vitals WHERE ticket_number = %s ORDER BY 1"
-
         logger.info(f"[vitals] Fetching data for ticket {ticket_number}...")
-        results = self.fetch_dict(conn, sql, (ticket_number,))
+
+        sql, params = (
+            self._get_qb()
+            .table("vitals")
+            .select("*")
+            .where("ticket_number = %s", ticket_number)
+            .order_by("1")
+            .build_select()
+        )
+
+        results = fetch_dict(conn, sql, params)
 
         if results:
             logger.info(f"[vitals] Found {len(results)} row(s)")
@@ -130,11 +109,18 @@ class DataIngestionPipeline:
 
     def fetch_xray(self, conn, ticket_number: int) -> Optional[Dict[str, Any]]:
         """Fetch X-ray data for a ticket."""
-        s = self.schema
-        sql = f"SELECT * FROM {s}.xray WHERE ticket_number = %s ORDER BY 1"
-
         logger.info(f"[xray] Fetching data for ticket {ticket_number}...")
-        results = self.fetch_dict(conn, sql, (ticket_number,))
+
+        sql, params = (
+            self._get_qb()
+            .table("xray")
+            .select("*")
+            .where("ticket_number = %s", ticket_number)
+            .order_by("1")
+            .build_select()
+        )
+
+        results = fetch_dict(conn, sql, params)
 
         if results:
             logger.info(f"[xray] Found {len(results)} row(s)")
@@ -145,12 +131,18 @@ class DataIngestionPipeline:
 
     def fetch_ultrasound(self, conn, ticket_number: int) -> Optional[Dict[str, Any]]:
         """Fetch ultrasound data with descriptions for a ticket."""
-        s = self.schema
+        logger.info(f"[ultrasound] Fetching data for ticket {ticket_number}...")
 
         # First get ultrasound main data
-        us_sql = f"SELECT * FROM {s}.ultrasound WHERE ticket_number = %s ORDER BY 1"
-        logger.info(f"[ultrasound] Fetching data for ticket {ticket_number}...")
-        ultrasound_data = self.fetch_dict(conn, us_sql, (ticket_number,))
+        us_sql, us_params = (
+            self._get_qb()
+            .table("ultrasound")
+            .select("*")
+            .where("ticket_number = %s", ticket_number)
+            .order_by("1")
+            .build_select()
+        )
+        ultrasound_data = fetch_dict(conn, us_sql, us_params)
 
         if not ultrasound_data:
             logger.warning(f"[ultrasound] No data found for ticket {ticket_number}")
@@ -161,13 +153,15 @@ class DataIngestionPipeline:
 
         # Fetch descriptions
         if ultrasound_ids:
-            placeholders = ",".join(["%s"] * len(ultrasound_ids))
-            desc_sql = f"""
-                SELECT * FROM {s}.ultrasound_description
-                WHERE ultrasound_id IN ({placeholders})
-                ORDER BY 1
-            """
-            descriptions = self.fetch_dict(conn, desc_sql, tuple(ultrasound_ids))
+            desc_sql, desc_params = (
+                self._get_qb()
+                .table("ultrasound_description")
+                .select("*")
+                .where_in("ultrasound_id", ultrasound_ids)
+                .order_by("1")
+                .build_select()
+            )
+            descriptions = fetch_dict(conn, desc_sql, desc_params)
             logger.info(f"[ultrasound] Found {len(descriptions)} description(s)")
 
             return {
@@ -185,13 +179,18 @@ class DataIngestionPipeline:
 
     def fetch_peplan(self, conn, ticket_number: int) -> Optional[List[Dict[str, Any]]]:
         """Fetch physical examination plan data for a ticket."""
-        s = self.schema
-        sql = (
-            f"SELECT * FROM {s}.peplan_description WHERE ticket_number = %s ORDER BY 1"
+        logger.info(f"[peplan] Fetching data for ticket {ticket_number}...")
+
+        sql, params = (
+            self._get_qb()
+            .table("peplan_description")
+            .select("*")
+            .where("ticket_number = %s", ticket_number)
+            .order_by("1")
+            .build_select()
         )
 
-        logger.info(f"[peplan] Fetching data for ticket {ticket_number}...")
-        results = self.fetch_dict(conn, sql, (ticket_number,))
+        results = fetch_dict(conn, sql, params)
 
         if results:
             logger.info(f"[peplan] Found {len(results)} row(s)")
@@ -202,18 +201,21 @@ class DataIngestionPipeline:
 
     def fetch_cpet_summary(self, conn, ticket_number: int) -> Optional[Dict[str, Any]]:
         """Fetch CPET summary data (sum6000) for a ticket."""
-        s = self.schema
-        sql = f"""
-            SELECT *
-            FROM {s}.sum6000
-            WHERE ticket_number = %s
-              AND UPPER(label) = ANY(%s)
-            ORDER BY label, 1
-        """
+        logger.info(f"[cpet_summary] Fetching data for ticket {ticket_number}...")
 
         upper_labels = [lab.upper() for lab in REQUIRED_CPET_LABELS]
-        logger.info(f"[cpet_summary] Fetching data for ticket {ticket_number}...")
-        results = self.fetch_dict(conn, sql, (ticket_number, upper_labels))
+
+        sql, params = (
+            self._get_qb()
+            .table("sum6000")
+            .select("*")
+            .where("ticket_number = %s", ticket_number)
+            .where("UPPER(label) = ANY(%s)", upper_labels)
+            .order_by("label", "1")
+            .build_select()
+        )
+
+        results = fetch_dict(conn, sql, params)
 
         if results:
             logger.info(f"[cpet_summary] Found {len(results)} row(s)")
@@ -236,17 +238,20 @@ class DataIngestionPipeline:
 
         Returns a list of documents with metadata and PDF content stored in summary_store.
         """
-        s = self.schema
-        sql = f"""
-            SELECT *
-            FROM {s}.documents
-            WHERE ticket_number = %s
-              AND document_name ILIKE '%%lab%%'
-            ORDER BY created_at DESC LIMIT 2
-        """
-
         logger.info(f"[documents] Fetching data for ticket {ticket_number}...")
-        results = self.fetch_dict(conn, sql, (ticket_number,))
+
+        sql, params = (
+            self._get_qb()
+            .table("documents")
+            .select("*")
+            .where("ticket_number = %s", ticket_number)
+            .where("document_name ILIKE %s", "%lab%")
+            .order_by("created_at DESC")
+            .limit(2)
+            .build_select()
+        )
+
+        results = fetch_dict(conn, sql, params)
 
         if results:
             logger.info(f"[documents] Found {len(results)} row(s)")
@@ -307,17 +312,20 @@ class DataIngestionPipeline:
 
     def fetch_hpa_results(self, conn, user_id: int):
         logger.info(f"[HPA] Fetching HPA results for user {user_id}")
-        s = self.schema
-        sql = f"""
-            SELECT DISTINCT ON (assessment_id)
-                assessment_id, result
-            FROM {s}.user_assessment_results
-            WHERE user_id = %s
-              AND assessment_id BETWEEN 3 AND 9
-              AND completed_at IS NOT NULL
-            ORDER BY assessment_id, completed_at DESC;
-        """
-        rows = self.fetch_dict(conn, sql, (user_id,))
+
+        sql, params = (
+            self._get_qb()
+            .table("user_assessment_results")
+            .select("assessment_id", "result")
+            .distinct(on=["assessment_id"])
+            .where("user_id = %s", user_id)
+            .where("assessment_id BETWEEN %s AND %s", 3, 9)
+            .where("completed_at IS NOT NULL")
+            .order_by("assessment_id", "completed_at DESC")
+            .build_select()
+        )
+
+        rows = fetch_dict(conn, sql, params)
 
         if rows:
             logger.info(f"[HPA] Found {len(rows)} assessment result(s)")
@@ -417,18 +425,21 @@ class DataIngestionPipeline:
         Returns:
             Vasana type as a string, or None if not found
         """
-        s = self.schema
-        sql = f"""
-            SELECT result
-            FROM {s}.user_assessment_results
-            WHERE user_id = %s and assessment_id = 1
-            LIMIT 1;
-        """
-
         logger.info(f"[vasana_type] Fetching Vasana type for user ID {user_id}...")
-        results = self.fetch_dict(conn, sql, (user_id,))
-        if results:
-            vasana_type = results[0].get("result")
+
+        sql, params = (
+            self._get_qb()
+            .table("user_assessment_results")
+            .select("result")
+            .where("user_id = %s", user_id)
+            .where("assessment_id = %s", 1)
+            .limit(1)
+            .build_select()
+        )
+
+        result = fetch_one_dict(conn, sql, params)
+        if result:
+            vasana_type = result.get("result")
             logger.info(f"[vasana_type] Found Vasana type: {vasana_type}")
             return vasana_type
 

@@ -58,7 +58,6 @@ def enqueue_summary_job(
 def enqueue_historical_job(
     user_id: str,
     force_regenerate: bool,
-    event_id: str,
     latest_summary: Optional[str] = None,
 ) -> str:
     """
@@ -77,7 +76,6 @@ def enqueue_historical_job(
         generate_historical_task,
         user_id,
         force_regenerate,
-        event_id,
         latest_summary,
         job_timeout="1h",  # 1 hour timeout
         result_ttl=86400,  # Keep result for 24 hours
