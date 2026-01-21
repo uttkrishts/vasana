@@ -69,7 +69,6 @@ def generate_summary_task(
 def generate_historical_task(
     user_id: str,
     force_regenerate: bool,
-    event_id: str,
     latest_summary: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -98,7 +97,7 @@ def generate_historical_task(
 
         # Get user tickets
         user_service = get_user_service()
-        tickets = user_service.get_user_tickets(user_id, event_id)
+        tickets = user_service.get_user_tickets(user_id)
 
         if not tickets:
             return {
@@ -118,8 +117,7 @@ def generate_historical_task(
             latest_summary = orchestrator.generate_summary(
                 latest_ticket,
                 user_id,
-                force_generate=force_regenerate,
-                event_id=event_id,
+                force_generate=False,
             )
 
         # Generate historical analysis
@@ -132,7 +130,6 @@ def generate_historical_task(
                 tickets=tickets,
                 latest_summary=latest_summary,
                 force_regenerate=force_regenerate,
-                event_id=event_id,
             )
 
             update_job_progress(job, 100, "✅ Historical analysis complete")

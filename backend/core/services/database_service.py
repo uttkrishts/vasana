@@ -140,7 +140,6 @@ class HistoricalAnalysisService:
     def create_analysis(
         self,
         member_id: str,
-        event_id: str,
         overall_analysis: str,
         tickets_analyzed: List[int],
         assessment_analyses: List[Dict[str, Any]] = None,
@@ -153,7 +152,6 @@ class HistoricalAnalysisService:
             # Create/replace historical analysis (deletes old ones and creates new)
             analysis = self.repo.upsert_analysis(
                 member_id=member_id,
-                event_id=event_id,
                 overall_analysis=overall_analysis,
                 tickets_analyzed=tickets_analyzed,
                 processing_time_seconds=processing_time,
@@ -182,12 +180,10 @@ class HistoricalAnalysisService:
             )
             raise
 
-    def get_latest_analysis(
-        self, member_id: str, event_id: Optional[str] = None
-    ) -> Optional[HistoricalAnalysis]:
+    def get_latest_analysis(self, member_id: str) -> Optional[HistoricalAnalysis]:
         """Get the latest historical analysis for a member."""
         try:
-            return self.repo.get_latest_analysis(member_id, event_id)
+            return self.repo.get_latest_analysis(member_id)
         except Exception as e:
             logger.error(f"Error getting latest analysis for member {member_id}: {e}")
             raise
@@ -403,14 +399,12 @@ class DatabaseIntegrationService:
         assessment_analyses: List[Dict[str, Any]] = None,
         processing_time: float = None,
         analysis_period_start: float = None,
-        event_id: str = None,
     ) -> HistoricalAnalysis:
         """Store a generated historical analysis in the database."""
         start_time = time.time()
         try:
             analysis = self.historical_service.create_analysis(
                 member_id=member_id,
-                event_id=event_id,
                 overall_analysis=overall_analysis,
                 tickets_analyzed=tickets_analyzed,
                 assessment_analyses=assessment_analyses,

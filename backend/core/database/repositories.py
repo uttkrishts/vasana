@@ -92,17 +92,17 @@ class SummaryRepository(BaseRepository):
     ) -> Optional[Summary]:
         """Get summary by member_id and ticket_number."""
         with get_cache_db_session_context() as db:
-            instance = (
-                db.query(Summary)
-                .filter(
-                    and_(
-                        Summary.member_id == member_id,
-                        Summary.ticket_number == ticket_number,
-                        Summary.for_member == for_member,
-                        Summary.event_id == event_id,
-                    )
+            query = db.query(Summary).filter(
+                and_(
+                    Summary.member_id == member_id,
+                    Summary.ticket_number == ticket_number,
+                    Summary.for_member == for_member,
                 )
-                .first()
+            )
+            instance = (
+                query.filter(Summary.event_id == event_id).first()
+                if event_id
+                else query.first()
             )
             return detach_from_session(db, instance)
 
@@ -305,7 +305,6 @@ class HistoricalAnalysisRepository(BaseRepository):
             # This cascades to delete related assessment_analyses
             db.query(HistoricalAnalysis).filter(
                 HistoricalAnalysis.member_id == member_id,
-                HistoricalAnalysis.event_id == kwargs.get("event_id"),
             ).delete()
 
             # Create new analysis
