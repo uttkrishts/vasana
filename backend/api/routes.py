@@ -103,23 +103,12 @@ class ValidateUserRequest(BaseModel):
     """Request payload for validating a user against an event."""
 
     user_id: str = Field(description="User / member identifier")
-    event_id: str = Field(description="Event identifier")
 
 
 class ValidateUserResponse(BaseModel):
     """Response model for event-based user validation."""
 
     user_id: str = Field(description="User / member identifier")
-    event_id: str | None = Field(description="Event ID provided by the user")
-    event_schedule_id: int | None = Field(description="Resolved event schedule ID")
-
-    has_ticket: bool = Field(
-        description="Whether the user has any tickets during the event window"
-    )
-    ticket_count: int = Field(
-        description="Number of tickets created by the user during the event window"
-    )
-
     is_valid: bool = Field(description="Whether the user is valid for the given event")
     message: str = Field(description="Validation status message")
 
@@ -127,54 +116,29 @@ class ValidateUserResponse(BaseModel):
 @router.post("/users/validate", response_model=ValidateUserResponse)
 async def validate_user(payload: ValidateUserRequest):
     """
-    Validate whether a user belongs to an event and has created
-    any tickets during the event time window.
-
-    Payload:
-        user_id: User / member identifier
-        event_id: Event identifier
-
-    Returns:
-        ValidateUserResponse
+    Validate whether a user exists, is not deleted,
+    and is not a guest user.
     """
     try:
         user_service = get_user_service()
 
-        result = user_service.validate_event_and_user(
-            event_id=payload.event_id,
-            user_id=payload.user_id,
-        )
+        user_service.validate_user(user_id=payload.user_id)
 
         return ValidateUserResponse(
             user_id=payload.user_id,
-            event_id=str(payload.event_id),
-            event_schedule_id=result["event_schedule_id"],
             is_valid=True,
-            has_ticket=result["has_ticket"],
-            ticket_count=result["ticket_count"],
-            message=(
-                "User is valid for the event"
-                if result["ticket_count"] > 0
-                else "User has no tickets during the event"
-            ),
+            message="User is valid",
         )
 
     except ValueError as e:
         return ValidateUserResponse(
             user_id=payload.user_id,
-            event_id=str(payload.event_id),
-            event_schedule_id=None,
             is_valid=False,
-            has_ticket=False,
-            ticket_count=0,
             message=str(e),
         )
 
     except Exception:
-        logger.exception(
-            f"Unexpected error validating user {payload.user_id} "
-            f"for event {payload.event_id}"
-        )
+        logger.exception(f"Unexpected error validating user {payload.user_id}")
         raise HTTPException(
             status_code=500,
             detail="Internal server error",

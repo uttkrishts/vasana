@@ -36,6 +36,38 @@ class UserService:
         """Get a database connection."""
         return psycopg2.connect(**self.conn_params)
 
+    def validate_user(self, user_id: str) -> Dict[str, Any]:
+        """
+        Validate that the user exists, is not deleted, and is not a guest user.
+        Args:
+            user_id: User / patient identifier
+        Returns:
+            User record as a dictionary
+        """
+        logger.info(f"Validating user {user_id}")
+        sql, params = (
+            self._get_qb()
+            .table("users")
+            .select("id", "deleted_at", "is_guest_user")
+            .where("id = %s", str(user_id))
+            .limit(1)
+            .build_select()
+        )
+
+        with self.get_connection() as conn:
+            user = fetch_one_dict(conn, sql, params)
+
+        if not user:
+            raise ValueError("User does not exist")
+
+        if user["deleted_at"] is not None:
+            raise ValueError("User is deleted")
+
+        if user["is_guest_user"]:
+            raise ValueError("Guest users are not allowed")
+
+        return user
+
     def get_user_tickets(
         self,
         user_id: str,
