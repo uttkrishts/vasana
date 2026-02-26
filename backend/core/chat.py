@@ -266,7 +266,7 @@ class HealthSummaryChatAgent:
 
             # Build context message with system prompt and summary
             # Build dynamic context
-            context_message = self.system_prompt
+            context_message = ""
 
             if summary_context:
                 context_message += (
@@ -283,7 +283,10 @@ class HealthSummaryChatAgent:
 
             context_message += "\n\nYou can retrieve additional detailed data using the available tools if needed to answer the user's question."
             # Build message history starting with system context
-            messages = [SystemMessage(content=context_message)]
+            messages = [
+                SystemMessage(content=self.system_prompt),
+                HumanMessage(content=context_message),
+            ]
 
             # Add conversation history if provided
             if conversation_history:
@@ -301,7 +304,6 @@ class HealthSummaryChatAgent:
             logger.info(
                 f"Processing chat message with {len(messages)} messages in context"
             )
-
             # Run agent with callback for token tracking
             with get_openai_callback() as cb:
                 result = agent.invoke({"messages": messages})
