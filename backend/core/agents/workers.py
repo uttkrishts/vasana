@@ -28,10 +28,14 @@ def run_worker_analysis_sync(
 ) -> Dict[str, Any]:
     """Synchronous version of worker analysis for parallel execution."""
     try:
+        # Resolve payload reference if it's a store ref
+        store = get_summary_store()
+        resolved_payload = store.resolve(item.payload)
+
         messages = [
             SystemMessage(content=prompt),
             HumanMessage(
-                content=f"Assessment Type: {item.assessment_type}\nAssessment Name: {item.assessment_name}\nPayload: {json.dumps(item.payload, ensure_ascii=False)}"
+                content=f"Assessment Type: {item.assessment_type}\nAssessment Name: {item.assessment_name}\nPayload: {json.dumps(resolved_payload, ensure_ascii=False)}"
             ),
         ]
 
@@ -258,10 +262,14 @@ async def run_worker_analysis(
     item: AssessmentItem,
 ) -> Dict[str, Any]:
     """Run a single worker analysis."""
-    if isinstance(item.payload, (dict, list)):
-        user_content = json.dumps(item.payload, ensure_ascii=False)
+    # Resolve payload reference if it's a store ref
+    store = get_summary_store()
+    resolved_payload = store.resolve(item.payload)
+
+    if isinstance(resolved_payload, (dict, list)):
+        user_content = json.dumps(resolved_payload, ensure_ascii=False)
     else:
-        user_content = str(item.payload)
+        user_content = str(resolved_payload)
 
     messages = [SystemMessage(content=prompt), HumanMessage(content=user_content)]
     response = await model.ainvoke(messages)
@@ -353,8 +361,12 @@ def create_lab_report_worker() -> Any:
         all_lab_docs = []
         for item in filtered:
             try:
+                # Resolve payload reference if it's a store ref
+                resolved_payload = store.resolve(item.payload)
                 # Get lab documents from payload
-                lab_documents = item.payload if isinstance(item.payload, list) else []
+                lab_documents = (
+                    resolved_payload if isinstance(resolved_payload, list) else []
+                )
                 # Add document info with clients (only metadata, not binary content)
                 for doc in lab_documents:
                     # Filter out any binary content fields, keep only metadata
@@ -552,6 +564,7 @@ def create_parallel_batch_worker() -> Any:
         )
 
         # Process non-lab assessments in parallel
+        # (payload refs are resolved inside run_worker_analysis_sync)
         def process_assessment(item):
             """Process a single non-lab assessment."""
             prompt_key = f"{item.assessment_type.lower()}_worker"
@@ -559,28 +572,28 @@ def create_parallel_batch_worker() -> Any:
             return run_worker_analysis_sync(worker_model, prompt, item)
 
         results = []
+        tasks = []
 
         # Run all non-lab assessments in parallel
         if other_items:
-            logger.info(
-                f"Processing {len(other_items)} standard assessments concurrently..."
-            )
-            parallel_results = run_parallel(
-                process_assessment,
-                other_items,
-                max_workers=min(6, len(other_items)),  # Max 6 concurrent LLM calls
-            )
-            results.extend(
-                [r for r in parallel_results if not isinstance(r, Exception)]
+            tasks.append(
+                lambda: run_parallel(
+                    process_assessment,
+                    other_items,
+                    max_workers=min(6, len(other_items)),
+                )
             )
 
         # Process lab reports in parallel (already implemented)
         if lab_items:
             logger.info(f"Processing {len(lab_items)} lab reports...")
-            # Get lab documents from payload
+            # Get lab documents from payload (resolve refs first)
             all_lab_docs = []
             for item in lab_items:
-                lab_documents = item.payload if isinstance(item.payload, list) else []
+                resolved_payload = store.resolve(item.payload)
+                lab_documents = (
+                    resolved_payload if isinstance(resolved_payload, list) else []
+                )
                 for doc in lab_documents:
                     # Only pass metadata, not binary content (content is retrieved via content_ref)
                     doc_metadata = {
@@ -597,12 +610,20 @@ def create_parallel_batch_worker() -> Any:
                     prompt_instructions=PROMPTS["lab_report_worker"],
                     return_metadata=False,
                 )
-                lab_results = run_parallel(
-                    worker_fn,
-                    items=[all_lab_docs],
-                    max_workers=min(3, len(all_lab_docs)),
+                tasks.append(
+                    lambda: run_parallel(
+                        worker_fn,
+                        [all_lab_docs],
+                        max_workers=min(3, len(all_lab_docs)),
+                    )
                 )
-                results.extend([r for r in lab_results if r is not None])
+        if tasks:
+            outer_results = run_parallel(lambda fn: fn(), tasks, max_workers=len(tasks))
+            for r in outer_results:
+                if isinstance(r, list):
+                    results.extend(
+                        [x for x in r if not isinstance(x, Exception) and x is not None]
+                    )
 
         logger.info(
             f"✅ Parallel processing complete: {len(results)} assessments analyzed"
