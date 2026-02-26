@@ -6,6 +6,11 @@ from typing import Any, Dict, Optional
 
 from rq import get_current_job
 
+from backend.core.logging_setup import setup_logging
+
+# Ensure logging is configured in the RQ worker process
+setup_logging()
+
 logger = logging.getLogger(__name__)
 
 

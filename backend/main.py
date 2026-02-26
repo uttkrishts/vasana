@@ -1,7 +1,6 @@
 """Main FastAPI application entry point."""
 
 import logging
-import sys
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -10,24 +9,10 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.api import router
 from backend.config.settings import settings
+from backend.core.logging_setup import setup_logging
 
-# Ensure logs directory exists BEFORE configuring logging
-project_root = Path(__file__).parent.parent
-logs_dir = project_root / "logs"
-logs_dir.mkdir(exist_ok=True)
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO if not settings.server.debug else logging.DEBUG,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler(logs_dir / "app.log"),
-    ],
-)
-
-# Enable debug logging for orchestrator temporarily
-logging.getLogger("backend.core.orchestrator").setLevel(logging.DEBUG)
+# Configure logging (shared with RQ workers)
+setup_logging(debug=settings.server.debug)
 
 logger = logging.getLogger(__name__)
 
