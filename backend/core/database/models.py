@@ -8,6 +8,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -49,6 +50,11 @@ class Summary(Base):
     )  # queued, processing, completed, failed
     processing_time_seconds: Mapped[Optional[float]] = mapped_column(nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Token usage tracking
+    input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    total_cost: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     # Source data metadata
     source_data_hash: Mapped[Optional[str]] = mapped_column(
@@ -115,6 +121,11 @@ class HistoricalAnalysis(Base):
     processing_status: Mapped[str] = mapped_column(String(50), default="completed")
     processing_time_seconds: Mapped[Optional[float]] = mapped_column(nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Token usage tracking
+    input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    total_cost: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(

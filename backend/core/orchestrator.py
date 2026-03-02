@@ -34,6 +34,7 @@ class HealthSummaryOrchestrator:
         event_id: str | None = None,
         force_generate: bool = False,
         for_member: bool = False,
+        token_callback=None,
     ) -> str:
         """
         Generate a health summary for a ticket number.
@@ -177,6 +178,11 @@ class HealthSummaryOrchestrator:
                 processing_time=processing_time,
                 for_member=for_member,
                 event_id=event_id,
+                input_tokens=token_callback.prompt_tokens if token_callback else None,
+                output_tokens=(
+                    token_callback.completion_tokens if token_callback else None
+                ),
+                total_cost=token_callback.total_cost if token_callback else None,
             )
             logger.info(f"✅ Summary stored in database with ID: {stored_summary.id}")
         except Exception as e:

@@ -4,6 +4,7 @@ import logging
 import time
 from typing import Any, Dict, Optional
 
+from langchain_community.callbacks.manager import get_openai_callback
 from rq import get_current_job
 
 from backend.core.logging_setup import setup_logging
@@ -39,14 +40,22 @@ def generate_summary_task(
 
         orchestrator = get_orchestrator()
         update_job_progress(job, 15, "🧠 Generating summary...")
+        with get_openai_callback() as cb:
+            latest_summary, cached = orchestrator.generate_summary(
+                latest_ticket,
+                member_id=user_id,
+                force_generate=force_regenerate,
+                for_member=for_member,
+                event_id=event_id,
+                token_callback=cb,
+            )
 
-        latest_summary, cached = orchestrator.generate_summary(
-            latest_ticket,
-            member_id=user_id,
-            force_generate=force_regenerate,
-            for_member=for_member,
-            event_id=event_id,
-        )
+        token_usage = {
+            "input_tokens": cb.prompt_tokens,
+            "output_tokens": cb.completion_tokens,
+            "total_cost": cb.total_cost,
+        }
+        logger.info(f"Summary token usage: {token_usage}")
 
         processing_time = round(time.time() - start_time, 2)
 
@@ -62,6 +71,7 @@ def generate_summary_task(
             "cached": cached,
             "processing_time": processing_time,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "token_usage": token_usage,
         }
 
     except Exception as e:
@@ -74,7 +84,6 @@ def generate_summary_task(
 def generate_historical_task(
     user_id: str,
     force_regenerate: bool,
-    latest_summary: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Worker task to generate historical analysis.
@@ -114,26 +123,13 @@ def generate_historical_task(
             }
 
         latest_ticket = tickets[0]["ticket_number"]
-
-        # Generate latest summary if not provided
-        if not latest_summary:
-            update_job_progress(job, 10, "📝 Generating latest summary...")
-            orchestrator = get_orchestrator()
-            latest_summary = orchestrator.generate_summary(
-                latest_ticket,
-                user_id,
-                force_generate=False,
-            )
-
-        # Generate historical analysis
         if len(tickets) > 1:
             update_job_progress(job, 20, "📊 Analyzing historical trends...")
-
+            # Generate historical analysis (token tracking handled inside the service)
             analysis_service = get_historical_analysis_service()
             result = analysis_service.analyze_historical_trends(
                 member_id=user_id,
                 tickets=tickets,
-                latest_summary=latest_summary,
                 force_regenerate=force_regenerate,
             )
 

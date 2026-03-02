@@ -49,7 +49,6 @@ class HistoricalAnalysisService:
     def analyze_historical_trends(
         self,
         tickets: List[Dict[str, Any]],
-        latest_summary: str,
         member_id: str = None,
         force_regenerate: bool = False,
     ) -> Dict[str, Any]:
@@ -197,7 +196,7 @@ class HistoricalAnalysisService:
                 logger.info(
                     f"Analyzing {assessment_type} across {len(assessment_data)} tickets..."
                 )
-                analysis = self._analyze_assessment_type(
+                analysis, usage = self._analyze_assessment_type(
                     assessment_type=assessment_type, assessment_data=assessment_data
                 )
 
@@ -208,6 +207,7 @@ class HistoricalAnalysisService:
                     ),
                     "analysis": analysis,
                     "ticket_count": len(assessment_data),
+                    "_usage": usage,
                 }
             except Exception as e:
                 logger.warning(f"Could not analyze {assessment_type}: {e}")
@@ -216,6 +216,7 @@ class HistoricalAnalysisService:
         logger.info(
             f"Analyzing {len(assessment_groups)} assessment types in parallel..."
         )
+
         results = run_parallel_dict(
             analyze_single_assessment,
             assessment_groups,
@@ -227,15 +228,30 @@ class HistoricalAnalysisService:
             result for result in results.values() if result is not None
         ]
 
+        # Aggregate token usage from parallel assessment analyses
+        total_input_tokens = 0
+        total_output_tokens = 0
+        for analysis in assessment_analyses:
+            usage = analysis.pop("_usage", None)
+            if usage:
+                total_input_tokens += usage.get("input_tokens", 0) or 0
+                total_output_tokens += usage.get("output_tokens", 0) or 0
+
         # Generate overall summary using individual assessments
-        overall_analysis = self._generate_overall_analysis(
-            assessment_analyses, latest_summary
+        overall_analysis, overall_usage = self._generate_overall_analysis(
+            assessment_analyses
         )
+        if overall_usage:
+            total_input_tokens += overall_usage.get("input_tokens", 0) or 0
+            total_output_tokens += overall_usage.get("output_tokens", 0) or 0
 
         # Store historical analysis in database
         processing_time = time.time() - start_time
         logger.info(
             f"Storing historical analysis in database (processing time: {processing_time:.2f}s)..."
+        )
+        logger.info(
+            f"Historical analysis token usage: input={total_input_tokens}, output={total_output_tokens}"
         )
         from datetime import datetime, timezone
 
@@ -249,6 +265,8 @@ class HistoricalAnalysisService:
                 analysis_period_start=datetime.fromtimestamp(
                     start_time, tz=timezone.utc
                 ),
+                input_tokens=total_input_tokens,
+                output_tokens=total_output_tokens,
             )
             logger.info(
                 f"✅ Historical analysis stored in database with ID: {stored_analysis.id}"
@@ -360,7 +378,7 @@ class HistoricalAnalysisService:
 
     def _analyze_assessment_type(
         self, assessment_type: str, assessment_data: List[Dict[str, Any]]
-    ) -> str:
+    ) -> tuple:
         """
         Analyze a specific assessment type across multiple tickets.
 
@@ -369,7 +387,7 @@ class HistoricalAnalysisService:
             assessment_data: List of assessment data across tickets
 
         Returns:
-            Longitudinal analysis text for this assessment type
+            Tuple of (analysis_text, usage_metadata)
         """
 
         system_prompt = HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type)
@@ -393,9 +411,11 @@ class HistoricalAnalysisService:
                         )
 
                 if not all_lab_docs:
-                    return "No lab report data available for historical analysis."
+                    return "No lab report data available for historical analysis.", None
 
                 data_text = self._analyze_lab_reports_historical(all_lab_docs)
+                # Lab reports use OpenAI Assistants API — no LangChain usage_metadata
+                return data_text, None
             else:
                 formatted_entries = []
 
@@ -409,7 +429,7 @@ class HistoricalAnalysisService:
                     )
 
                 if not formatted_entries:
-                    return f"No {assessment_type} data available for analysis."
+                    return f"No {assessment_type} data available for analysis.", None
 
                 data_text = "\n\n".join(formatted_entries)
 
@@ -429,11 +449,12 @@ class HistoricalAnalysisService:
             ]
 
             response = self.llm.invoke(messages)
-            return response.content
+            usage = getattr(response, "usage_metadata", None)
+            return response.content, usage
 
         except Exception as e:
             logger.error(f"Error analyzing {assessment_type}: {e}")
-            return f"Unable to analyze {assessment_type} due to an error."
+            return f"Unable to analyze {assessment_type} due to an error.", None
 
     def _format_assessment_data(self, data: Any) -> str:
         """
@@ -543,17 +564,16 @@ class HistoricalAnalysisService:
         return metrics
 
     def _generate_overall_analysis(
-        self, assessment_analyses: List[Dict[str, Any]], latest_summary: str
-    ) -> str:
+        self, assessment_analyses: List[Dict[str, Any]]
+    ) -> tuple:
         """
         Generate overall historical analysis from assessment-specific analyses.
 
         Args:
             assessment_analyses: List of individual assessment analyses
-            latest_summary: Latest ticket summary
 
         Returns:
-            Overall historical analysis text
+            Tuple of (overall_analysis_text, usage_metadata)
         """
         # Get system prompt from templates
         system_prompt = HISTORICAL_OVERALL_ANALYSIS_PROMPT
@@ -570,9 +590,6 @@ class HistoricalAnalysisService:
 
 {analyses_text}
 
-LATEST VISIT SUMMARY:
-{latest_summary}
-
 Please provide an integrated overall historical analysis that synthesizes these findings into a cohesive clinical picture."""
 
         try:
@@ -582,11 +599,15 @@ Please provide an integrated overall historical analysis that synthesizes these 
             ]
 
             response = self.llm.invoke(messages)
-            return response.content
+            usage = getattr(response, "usage_metadata", None)
+            return response.content, usage
 
         except Exception as e:
             logger.error(f"Error generating overall analysis: {e}")
-            return "Unable to generate overall historical analysis due to an error."
+            return (
+                "Unable to generate overall historical analysis due to an error.",
+                None,
+            )
 
     def _format_historical_data(self, historical_data: List[Dict[str, Any]]) -> str:
         """

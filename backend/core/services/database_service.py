@@ -39,6 +39,9 @@ class SummaryService:
         processing_time: float = None,
         for_member: bool = False,
         event_id: str = None,
+        input_tokens: int = None,
+        output_tokens: int = None,
+        total_cost: float = None,
     ) -> Summary:
         """Create a new summary (or update if exists)."""
         try:
@@ -61,6 +64,9 @@ class SummaryService:
                 processing_status="completed",
                 for_member=for_member,
                 event_id=event_id,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_cost=total_cost,
             )
         except Exception as e:
             logger.error(
@@ -145,6 +151,9 @@ class HistoricalAnalysisService:
         assessment_analyses: List[Dict[str, Any]] = None,
         processing_time: float = None,
         analysis_period_start: float = None,
+        input_tokens: int = None,
+        output_tokens: int = None,
+        total_cost: float = None,
     ) -> HistoricalAnalysis:
         """Create a new historical analysis with assessment analyses (or replace if exists)."""
         try:
@@ -157,6 +166,9 @@ class HistoricalAnalysisService:
                 processing_time_seconds=processing_time,
                 processing_status="completed",
                 analysis_period_start=analysis_period_start,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_cost=total_cost,
             )
 
             # Create assessment analyses if provided
@@ -365,6 +377,9 @@ class DatabaseIntegrationService:
         processing_time: float = None,
         for_member: bool = False,
         event_id: str = None,
+        input_tokens: int = None,
+        output_tokens: int = None,
+        total_cost: float = None,
     ) -> Summary:
         """Store a generated summary in the database."""
         start_time = time.time()
@@ -377,6 +392,9 @@ class DatabaseIntegrationService:
                 processing_time=processing_time,
                 for_member=for_member,
                 event_id=event_id,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_cost=total_cost,
             )
 
             storage_time = time.time() - start_time
@@ -399,6 +417,9 @@ class DatabaseIntegrationService:
         assessment_analyses: List[Dict[str, Any]] = None,
         processing_time: float = None,
         analysis_period_start: float = None,
+        input_tokens: int = None,
+        output_tokens: int = None,
+        total_cost: float = None,
     ) -> HistoricalAnalysis:
         """Store a generated historical analysis in the database."""
         start_time = time.time()
@@ -410,6 +431,9 @@ class DatabaseIntegrationService:
                 assessment_analyses=assessment_analyses,
                 processing_time=processing_time,
                 analysis_period_start=analysis_period_start,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_cost=total_cost,
             )
 
             storage_time = time.time() - start_time
