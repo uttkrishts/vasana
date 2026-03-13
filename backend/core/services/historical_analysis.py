@@ -58,7 +58,6 @@ class HistoricalAnalysisService:
 
         Args:
             tickets: List of ticket numbers and dates
-            latest_summary: The generated summary for the latest ticket
             member_id: Member ID for database storage
             latest_ticket_data: Optional data for the latest ticket to avoid re-fetching
 
@@ -356,10 +355,8 @@ class HistoricalAnalysisService:
         """
         Analyze multiple lab report PDFs for historical trends.
         Uploads PDFs to OpenAI Assistants and requests longitudinal analysis.
-
         Args:
             lab_docs: List of dicts with ticket_number, date, content_ref, file_name
-
         Returns:
             Longitudinal trend analysis text
         """
@@ -381,11 +378,9 @@ class HistoricalAnalysisService:
     ) -> tuple:
         """
         Analyze a specific assessment type across multiple tickets.
-
         Args:
             assessment_type: Type of assessment (vitals, cpet, xray, lab_reports, etc.)
             assessment_data: List of assessment data across tickets
-
         Returns:
             Tuple of (analysis_text, usage_metadata)
         """
@@ -459,10 +454,8 @@ class HistoricalAnalysisService:
     def _format_assessment_data(self, data: Any) -> str:
         """
         Format assessment data for LLM analysis.
-
         Args:
             data: Assessment data (can be dict, list, or other types)
-
         Returns:
             Formatted string
         """
@@ -511,10 +504,8 @@ class HistoricalAnalysisService:
     def _extract_key_metrics(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extract key health metrics from ticket data for comparison.
-
         Args:
             data: Raw ticket data
-
         Returns:
             Dictionary of key metrics
         """
@@ -568,10 +559,8 @@ class HistoricalAnalysisService:
     ) -> tuple:
         """
         Generate overall historical analysis from assessment-specific analyses.
-
         Args:
             assessment_analyses: List of individual assessment analyses
-
         Returns:
             Tuple of (overall_analysis_text, usage_metadata)
         """

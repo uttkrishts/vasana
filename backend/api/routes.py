@@ -149,10 +149,8 @@ async def validate_user(payload: ValidateUserRequest):
 async def chat_with_user_summary(request: UserChatRequest) -> UserChatResponse:
     """
     Chat with the system about a user's health summary and historical analysis.
-
     Args:
         request: User chat request with user ID, message, and context
-
     Returns:
         Chat response with assistant's answer
     """
@@ -277,10 +275,8 @@ class JobStatusResponse(BaseModel):
 async def generate_user_summary_async(request: UserSummaryRequest) -> JobResponse:
     """
     Submit a user summary generation job to the queue.
-
     Args:
         request: Request with user_id
-
     Returns:
         Job ID for polling status
     """
@@ -309,10 +305,8 @@ async def generate_user_summary_async(request: UserSummaryRequest) -> JobRespons
 async def generate_historical_async(request: UserSummaryRequest) -> JobResponse:
     """
     Submit a historical analysis job to the queue.
-
     Args:
         request: Request with user_id
-
     Returns:
         Job ID for polling status
     """
@@ -336,10 +330,8 @@ async def generate_historical_async(request: UserSummaryRequest) -> JobResponse:
 async def get_job_status_endpoint(job_id: str) -> JobStatusResponse:
     """
     Get status of a job by ID (polling endpoint).
-
     Args:
         job_id: Job ID
-
     Returns:
         Job status with progress, result, or error
     """

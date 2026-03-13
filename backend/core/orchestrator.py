@@ -5,6 +5,8 @@ import json
 import logging
 import time
 
+from langgraph.graph.state import CompiledStateGraph
+
 from backend.core.agents import build_supervisor
 from backend.core.agents.summary_store import get_summary_store, reset_summary_store
 from backend.core.data import fetch_ticket_data, format_ticket_data
@@ -20,7 +22,7 @@ class HealthSummaryOrchestrator:
         """Initialize the orchestrator."""
         self.supervisor = None
 
-    def _get_supervisor(self, for_member: bool = False):
+    def _get_supervisor(self, for_member: bool = False) -> "CompiledStateGraph":
         """Lazy load supervisor agent."""
         if self.supervisor is None:
             logger.info("Building supervisor agent...")

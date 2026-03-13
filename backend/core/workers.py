@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from langchain_community.callbacks.manager import get_openai_callback
 from rq import get_current_job
@@ -87,16 +87,12 @@ def generate_historical_task(
 ) -> Dict[str, Any]:
     """
     Worker task to generate historical analysis.
-
     Args:
         user_id: User ID
-        latest_summary: Optional latest summary (if None, will generate it)
-
     Returns:
         Historical analysis result
     """
     from backend.core.job_queue import update_job_progress
-    from backend.core.orchestrator import get_orchestrator
     from backend.core.services.historical_analysis import (
         get_historical_analysis_service,
     )

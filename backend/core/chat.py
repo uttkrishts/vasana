@@ -12,6 +12,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
 from backend.config.settings import settings
+from backend.core.agents.summary_store import get_summary_store
 from backend.core.data import fetch_ticket_data
 from backend.core.data.formatter import make_serializable
 from backend.core.prompts import PROMPTS
@@ -84,6 +85,26 @@ def collect_ticket_data(member_id: int, fields: Optional[list[str]] = None) -> d
 
 
 # Data retrieval tools for chat agent
+
+
+@tool
+def get_labs_data(**kwargs) -> str:
+    """
+    Retrieve detailed labs data for a member.
+    Use this when user asks about specific lab results, blood tests, metabolic panels, etc.
+
+    Returns:
+        JSON string with labs data
+    """
+    store = get_summary_store()
+    print(store._store)
+    lab_reports = store.list_references("lab_reports")
+    print(f"Lab reports in summary store: {lab_reports}")
+    if "error" in lab_reports:
+        return None
+    return json.dumps(make_serializable(lab_reports), ensure_ascii=False, indent=2)
+
+
 @tool
 def get_vitals_data(**kwargs) -> str:
     """
@@ -215,6 +236,7 @@ class HealthSummaryChatAgent:
             get_vitals_data,
             get_cpet_data,
             get_imaging_data,
+            get_labs_data,
             get_all_assessment_data,
             search_vector_store,
         ]

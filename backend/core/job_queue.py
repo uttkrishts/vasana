@@ -2,7 +2,7 @@
 
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from redis import Redis
 from rq import Queue
@@ -31,10 +31,8 @@ def enqueue_summary_job(
 ) -> str:
     """
     Enqueue a summary generation job.
-
     Args:
         user_id: User ID to analyze
-
     Returns:
         Job ID
     """
@@ -58,15 +56,12 @@ def enqueue_summary_job(
 def enqueue_historical_job(
     user_id: str,
     force_regenerate: bool,
-    latest_summary: Optional[str] = None,
 ) -> str:
     """
     Enqueue a historical analysis job.
-
     Args:
         user_id: User ID to analyze
         latest_summary: Optional latest summary to include
-
     Returns:
         Job ID
     """
@@ -76,7 +71,6 @@ def enqueue_historical_job(
         generate_historical_task,
         user_id,
         force_regenerate,
-        latest_summary,
         job_timeout="1h",  # 1 hour timeout
         result_ttl=86400,  # Keep result for 24 hours
         failure_ttl=86400,  # Keep failure info for 24 hours
@@ -89,10 +83,8 @@ def enqueue_historical_job(
 def get_job_status(job_id: str) -> Dict[str, Any]:
     """
     Get status of a job.
-
     Args:
         job_id: Job ID
-
     Returns:
         Dict with job status information
     """
@@ -147,7 +139,6 @@ def get_job_status(job_id: str) -> Dict[str, Any]:
 def update_job_progress(job: Job, progress: int, message: str):
     """
     Update job progress metadata.
-
     Args:
         job: RQ Job instance
         progress: Progress percentage (0-100)
