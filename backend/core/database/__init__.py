@@ -10,12 +10,14 @@ from .models import (
     AssessmentAnalysis,
     ChatConversation,
     ChatMessage,
+    ExpertWorkerAnalysis,
     HistoricalAnalysis,
     Summary,
 )
 from .repositories import (
     assessment_analysis_repo,
     chat_repo,
+    expert_worker_analysis_repo,
     historical_analysis_repo,
     summary_repo,
 )
@@ -26,6 +28,7 @@ __all__ = [
     "Summary",
     "HistoricalAnalysis",
     "AssessmentAnalysis",
+    "ExpertWorkerAnalysis",
     "ChatConversation",
     "ChatMessage",
     "get_db_session",
@@ -37,5 +40,6 @@ __all__ = [
     "summary_repo",
     "historical_analysis_repo",
     "assessment_analysis_repo",
+    "expert_worker_analysis_repo",
     "chat_repo",
 ]

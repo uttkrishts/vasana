@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 from functools import partial
 from typing import Any, Dict, List
 
@@ -19,6 +20,38 @@ from backend.core.prompts import PROMPTS
 from backend.core.utils.parallel import run_parallel
 
 logger = logging.getLogger(__name__)
+
+
+def _save_worker_results_bg(worker_type: str, results: list) -> None:
+    """
+    Fire-and-forget: persists worker results to the DB in a background daemon thread.
+    Reads member_id / ticket_number from the SummaryStore run context set by the
+    orchestrator before each run.
+    """
+
+    def _save():
+        try:
+            # Lazy import to avoid circular deps at module load time
+            from backend.core.services.database_service import db_integration_service
+
+            ctx = get_summary_store().get_run_context()
+            if not ctx:
+                logger.warning(
+                    f"No run context found for {worker_type} — skipping DB save."
+                )
+                return
+
+            db_integration_service.save_worker_analyses(
+                member_id=ctx["member_id"],
+                ticket_number=ctx["ticket_number"],
+                worker_type=worker_type,
+                results=results,
+            )
+        except Exception as e:
+            logger.error(f"Background save failed for {worker_type}: {e}")
+
+    t = threading.Thread(target=_save, daemon=True, name=f"db-save-{worker_type}")
+    t.start()
 
 
 def run_worker_analysis_sync(
@@ -83,21 +116,16 @@ def process_lab_documents(
     temperature: float = 0.2,
     return_metadata: bool = True,
 ):
-    """
-    Generalized processor that handles:
-      - Single lab doc analysis
-      - Summary analysis
-      - Multi-doc historical analysis
-    """
-
     import io
 
     logger.warning("Processing lab documents...")
     store = get_summary_store()
     client = OpenAI(api_key=settings.openai.api_key)
 
+    VECTOR_STORE_ID = "vs_69c0e337b6308191aa44406c22b39c0e"
+
     # ---------------------------
-    # 1. Upload PDF(s)
+    # 1. Upload / Reuse PDF(s)
     # ---------------------------
     uploads = []
     multiple = len(docs) > 1
@@ -114,46 +142,38 @@ def process_lab_documents(
                 logger.warning(f"Could not resolve PDF content for ref: {content_ref}")
                 continue
 
-            # Generate short metadata hash
             short_hash = generate_doc_hash(doc)
 
-            # 🔍 Check OpenAI files
             existing_file_id = find_openai_file_by_hash(client, short_hash)
 
             if existing_file_id:
-                logger.info(
-                    f"✅ Reusing OpenAI file for {doc.get('file_name')} "
-                    f"(hash={short_hash})"
-                )
+                logger.info(f"✅ Reusing OpenAI file: {doc.get('file_name')}")
+                file_id = existing_file_id
+            else:
+                original_name = doc.get("file_name", "lab_report.pdf")
+                filename = f"{short_hash}__{original_name}"
 
-                uploads.append(
-                    {
-                        "file_id": existing_file_id,
-                        "filename": doc.get("file_name"),
-                        "ticket": doc.get("ticket_number"),
-                        "date": doc.get("date"),
-                    }
-                )
-                continue
+                logger.info(f"⬆️ Uploading lab report: {filename}")
 
-            # ⬆️ Upload new file (hash embedded in filename)
-            original_name = doc.get("file_name", "lab_report.pdf")
-            filename = f"{short_hash}__{original_name}"
+                pdf_file = io.BytesIO(pdf_content)
+                pdf_file.name = filename
 
-            logger.info(f"⬆️ Uploading lab report to OpenAI: {filename}")
-
-            pdf_file = io.BytesIO(pdf_content)
-            pdf_file.name = filename
-
-            file_resp = client.files.create(
-                file=pdf_file,
-                purpose="assistants",
-            )
+                try:
+                    file_resp = client.files.create(
+                        file=pdf_file,
+                        purpose="assistants",
+                    )
+                    file_id = file_resp.id
+                except Exception as e:
+                    logger.error(f"❌ File upload failed: {e}")
+                    if hasattr(e, "response") and e.response:
+                        logger.error(e.response.text)
+                    continue
 
             uploads.append(
                 {
-                    "file_id": file_resp.id,
-                    "filename": original_name,
+                    "file_id": file_id,
+                    "filename": doc.get("file_name"),
                     "ticket": doc.get("ticket_number"),
                     "date": doc.get("date"),
                 }
@@ -166,18 +186,50 @@ def process_lab_documents(
         return "No documents available for analysis."
 
     # ---------------------------
-    # 2. Create assistant
+    # 2. Ensure files in vector store (DEDUP)
+    # ---------------------------
+    try:
+        existing_files = client.vector_stores.files.list(VECTOR_STORE_ID)
+        existing_ids = {f.id for f in existing_files.data}
+
+        new_file_ids = []
+
+        for u in uploads:
+            if u["file_id"] not in existing_ids:
+                new_file_ids.append(u["file_id"])
+            else:
+                logger.info(f"✅ Already in vector store: {u['filename']}")
+
+        if new_file_ids:
+            logger.info(f"⬆️ Adding {len(new_file_ids)} file(s) to vector store")
+
+            client.vector_stores.file_batches.create_and_poll(
+                vector_store_id=VECTOR_STORE_ID,
+                file_ids=new_file_ids,
+            )
+        else:
+            logger.info("✅ No new files to add to vector store")
+
+    except Exception as e:
+        logger.error(f"❌ Vector store update failed: {e}")
+        if hasattr(e, "response") and e.response:
+            logger.error(e.response.text)
+        return "Failed to prepare documents for analysis."
+
+    # ---------------------------
+    # 3. Create assistant (WITH vector store)
     # ---------------------------
     assistant = client.beta.assistants.create(
         name="Lab Report Processor",
         instructions=prompt_instructions,
         model=openai_model,
         tools=[{"type": "file_search"}],
+        tool_resources={"file_search": {"vector_store_ids": [VECTOR_STORE_ID]}},
         temperature=temperature,
     )
 
     # ---------------------------
-    # 3. Create thread + message
+    # 4. Create thread + message (NO attachments)
     # ---------------------------
     thread = client.beta.threads.create()
 
@@ -189,43 +241,49 @@ def process_lab_documents(
             for u in uploads
         )
         user_prompt = (
-            f"Analyze these lab reports for historical trends:\n\n"
+            f"Use the available lab reports to analyze historical trends:\n\n"
             f"{file_list}\n\n"
-            f"Provide a detailed longitudinal trend analysis."
+            f"Provide a clear longitudinal clinical summary."
         )
-        attachments = [
-            {"file_id": u["file_id"], "tools": [{"type": "file_search"}]}
-            for u in uploads
-        ]
     else:
         logger.warning("Single document analysis enabled.")
         # Single-doc analysis
         u = uploads[0]
         user_prompt = (
-            f"Please analyze the laboratory report {u['filename']} "
+            f"Use the available lab report {u['filename']} "
             f"and provide a clear clinical interpretation."
         )
-        attachments = [{"file_id": u["file_id"], "tools": [{"type": "file_search"}]}]
 
-    client.beta.threads.messages.create(
-        thread_id=thread.id,
-        role="user",
-        content=user_prompt,
-        attachments=attachments,
-    )
+    try:
+        client.beta.threads.messages.create(
+            thread_id=thread.id,
+            role="user",
+            content=user_prompt,
+        )
+    except Exception as e:
+        logger.error(f"❌ Message create failed: {e}")
+        if hasattr(e, "response") and e.response:
+            logger.error(e.response.text)
+        return "Failed to send message to assistant."
 
     # ---------------------------
-    # 4. Run assistant
+    # 5. Run assistant
     # ---------------------------
-    run = client.beta.threads.runs.create_and_poll(
-        thread_id=thread.id, assistant_id=assistant.id
-    )
+    try:
+        run = client.beta.threads.runs.create_and_poll(
+            thread_id=thread.id, assistant_id=assistant.id
+        )
+    except Exception as e:
+        logger.error(f"❌ Run failed: {e}")
+        if hasattr(e, "response") and e.response:
+            logger.error(e.response.text)
+        return "Run execution failed."
 
     if run.status != "completed":
         return f"Run failed: {run.status}"
 
     # ---------------------------
-    # 5. Extract result
+    # 6. Extract result
     # ---------------------------
     messages = client.beta.threads.messages.list(
         thread_id=thread.id,
@@ -245,7 +303,11 @@ def process_lab_documents(
         client.beta.assistants.delete(assistant.id)
     except:
         pass
-
+    return {
+        "assessment_type": "labs",
+        "assessment_name": "labs",
+        "output": output,
+    }
     return (
         {
             "output": output,
@@ -327,6 +389,9 @@ def create_worker_tool(worker_type: str) -> Any:
                     )
 
             results = await asyncio.gather(*[guarded_run(it) for it in filtered])
+
+            # 🔖 Persist results to DB immediately in a background thread
+            _save_worker_results_bg(worker_type, list(results))
 
             # Store results in summary store and return reference
             ref_id = store.store(results, prefix=f"{worker_type}_report")
@@ -412,6 +477,10 @@ def create_lab_report_worker() -> Any:
 
             # Filter out None results and add to results
             results.extend([r for r in parallel_results if r is not None])
+
+        # 🔖 Persist results to DB immediately in a background thread
+        if results:
+            _save_worker_results_bg("labs", results)
 
         # Store results in summary store and return reference
         if results:
@@ -624,10 +693,14 @@ def create_parallel_batch_worker() -> Any:
                     results.extend(
                         [x for x in r if not isinstance(x, Exception) and x is not None]
                     )
-
+            print(results)
         logger.info(
             f"✅ Parallel processing complete: {len(results)} assessments analyzed"
         )
+
+        # 🔖 Persist results to DB immediately in a background thread
+        if results:
+            _save_worker_results_bg("parallel_batch", results)
 
         # Store in summary store
         if results:

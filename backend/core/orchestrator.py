@@ -110,6 +110,11 @@ class HealthSummaryOrchestrator:
         logger.info("Step 4: Processing through multi-agent system...")
         supervisor = self._get_supervisor(for_member=for_member)
 
+        # Set run context so worker background threads can read member_id + ticket_number
+        store = get_summary_store()
+        store.set_run_context(member_id, ticket_number)
+        logger.debug(f"Run context set: member={member_id}, ticket={ticket_number}")
+
         final_result = ""
         chunk_count = 0
         for chunk in supervisor.stream({"messages": [agent_input]}):
@@ -187,6 +192,13 @@ class HealthSummaryOrchestrator:
                 total_cost=token_callback.total_cost if token_callback else None,
             )
             logger.info(f"✅ Summary stored in database with ID: {stored_summary.id}")
+
+            # Backfill summary_id FK on all expert worker analyses saved during this run
+            db_integration_service.link_worker_analyses_to_summary(
+                member_id=member_id,
+                ticket_number=ticket_number,
+                summary_id=stored_summary.id,
+            )
         except Exception as e:
             logger.error(f"⚠️  Failed to store summary in database: {e}")
             # Continue anyway - don't fail the request if database storage fails

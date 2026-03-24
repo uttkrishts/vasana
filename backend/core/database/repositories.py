@@ -11,6 +11,7 @@ from .models import (
     AssessmentAnalysis,
     ChatConversation,
     ChatMessage,
+    ExpertWorkerAnalysis,
     HistoricalAnalysis,
     Summary,
 )
@@ -485,8 +486,82 @@ class ChatRepository(BaseRepository):
             return detach_from_session(db, conversation)
 
 
+class ExpertWorkerAnalysisRepository(BaseRepository):
+    """Repository for ExpertWorkerAnalysis operations."""
+
+    def __init__(self):
+        super().__init__(ExpertWorkerAnalysis)
+
+    def bulk_create(self, records: List[dict]) -> List[ExpertWorkerAnalysis]:
+        """Batch-insert multiple expert worker analysis rows."""
+        if not records:
+            return []
+        with get_cache_db_session_context() as db:
+            instances = [ExpertWorkerAnalysis(**r) for r in records]
+            db.add_all(instances)
+            db.flush()
+            for inst in instances:
+                db.refresh(inst)
+            return detach_from_session(db, instances)
+
+    def link_to_summary(
+        self, member_id: str, ticket_number: int, summary_id: int
+    ) -> int:
+        """
+        Backfill summary_id for all rows matching member_id + ticket_number.
+        Returns the count of updated rows.
+        """
+        with get_cache_db_session_context() as db:
+            updated = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    and_(
+                        ExpertWorkerAnalysis.member_id == member_id,
+                        ExpertWorkerAnalysis.ticket_number == ticket_number,
+                        ExpertWorkerAnalysis.summary_id.is_(None),
+                    )
+                )
+                .update({"summary_id": summary_id}, synchronize_session=False)
+            )
+            db.flush()
+            return updated
+
+    def get_by_summary(self, summary_id: int) -> List[ExpertWorkerAnalysis]:
+        """Get all expert worker analyses for a given summary."""
+        with get_cache_db_session_context() as db:
+            instances = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(ExpertWorkerAnalysis.summary_id == summary_id)
+                .order_by(
+                    ExpertWorkerAnalysis.worker_type,
+                    ExpertWorkerAnalysis.assessment_name,
+                )
+                .all()
+            )
+            return detach_from_session(db, instances)
+
+    def get_by_member_ticket(
+        self, member_id: str, ticket_number: int
+    ) -> List[ExpertWorkerAnalysis]:
+        """Get all expert worker analyses for a member + ticket (before summary link)."""
+        with get_cache_db_session_context() as db:
+            instances = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    and_(
+                        ExpertWorkerAnalysis.member_id == member_id,
+                        ExpertWorkerAnalysis.ticket_number == ticket_number,
+                    )
+                )
+                .order_by(ExpertWorkerAnalysis.created_at)
+                .all()
+            )
+            return detach_from_session(db, instances)
+
+
 # Repository instances
 summary_repo = SummaryRepository()
 historical_analysis_repo = HistoricalAnalysisRepository()
 assessment_analysis_repo = AssessmentAnalysisRepository()
 chat_repo = ChatRepository()
+expert_worker_analysis_repo = ExpertWorkerAnalysisRepository()
