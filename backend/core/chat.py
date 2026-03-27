@@ -85,8 +85,6 @@ def collect_ticket_data(member_id: int, fields: Optional[list[str]] = None) -> d
 
 
 # Data retrieval tools for chat agent
-
-
 @tool
 def get_labs_data(**kwargs) -> str:
     """

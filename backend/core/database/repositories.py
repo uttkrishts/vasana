@@ -527,36 +527,87 @@ class ExpertWorkerAnalysisRepository(BaseRepository):
             return updated
 
     def get_by_summary(self, summary_id: int) -> List[ExpertWorkerAnalysis]:
-        """Get all expert worker analyses for a given summary."""
+        """Get latest batch of expert worker analyses for a given summary."""
         with get_cache_db_session_context() as db:
-            instances = (
+
+            # Step 1: Get latest record
+            latest = (
                 db.query(ExpertWorkerAnalysis)
                 .filter(ExpertWorkerAnalysis.summary_id == summary_id)
+                .order_by(desc(ExpertWorkerAnalysis.created_at))
+                .first()
+            )
+
+            if not latest:
+                return []
+
+            from datetime import timedelta
+
+            # Step 2: Fetch all analyses in same time window
+            instances = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    ExpertWorkerAnalysis.summary_id == summary_id,
+                    ExpertWorkerAnalysis.created_at
+                    >= latest.created_at - timedelta(seconds=2),
+                    ExpertWorkerAnalysis.created_at
+                    <= latest.created_at + timedelta(seconds=2),
+                )
                 .order_by(
                     ExpertWorkerAnalysis.worker_type,
                     ExpertWorkerAnalysis.assessment_name,
                 )
                 .all()
             )
+
             return detach_from_session(db, instances)
 
-    def get_by_member_ticket(
-        self, member_id: str, ticket_number: int
-    ) -> List[ExpertWorkerAnalysis]:
-        """Get all expert worker analyses for a member + ticket (before summary link)."""
+    def get_by_member_ticket(self, member_id: str, ticket_number: int):
+        """Get all expert worker analyses for a given member_id and ticket_number."""
         with get_cache_db_session_context() as db:
+
+            latest = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    ExpertWorkerAnalysis.member_id == member_id,
+                    ExpertWorkerAnalysis.ticket_number == ticket_number,
+                )
+                .order_by(desc(ExpertWorkerAnalysis.created_at))
+                .first()
+            )
+
+            if not latest:
+                return []
+
+            from datetime import timedelta
+
             instances = (
                 db.query(ExpertWorkerAnalysis)
                 .filter(
-                    and_(
-                        ExpertWorkerAnalysis.member_id == member_id,
-                        ExpertWorkerAnalysis.ticket_number == ticket_number,
-                    )
+                    ExpertWorkerAnalysis.member_id == member_id,
+                    ExpertWorkerAnalysis.ticket_number == ticket_number,
+                    ExpertWorkerAnalysis.created_at
+                    >= latest.created_at - timedelta(seconds=2),
+                    ExpertWorkerAnalysis.created_at
+                    <= latest.created_at + timedelta(seconds=2),
                 )
-                .order_by(ExpertWorkerAnalysis.created_at)
+                .order_by(desc(ExpertWorkerAnalysis.created_at))
                 .all()
             )
+
             return detach_from_session(db, instances)
+
+    def get_by_id(self, analysis_id: int) -> ExpertWorkerAnalysis | None:
+        """Fetch a single expert worker analysis by primary key."""
+        with get_cache_db_session_context() as db:
+            instance = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(ExpertWorkerAnalysis.id == analysis_id)
+                .first()
+            )
+            if instance:
+                return detach_from_session(db, [instance])[0]
+            return None
 
 
 # Repository instances

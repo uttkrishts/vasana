@@ -89,24 +89,15 @@ def run_worker_analysis_sync(
         }
 
 
-def generate_doc_hash(doc: dict) -> str:
+def _generate_doc_hash(doc: dict) -> str:
+    """
+    Generate a short hash for a document based on its metadata for deduplication.
+    Uses file_name, ticket_number, and date to create a unique identifier.
+    """
     raw = (
         f"{doc.get('file_name','')}|{doc.get('ticket_number','')}|{doc.get('date','')}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
-
-
-def find_openai_file_by_hash(client: OpenAI, short_hash: str) -> str | None:
-    """
-    Search OpenAI uploaded files for a filename containing our hash.
-    """
-    files = client.files.list()
-
-    for f in files.data:
-        if short_hash in f.filename:
-            return f.id
-
-    return None
 
 
 def process_lab_documents(
@@ -116,206 +107,168 @@ def process_lab_documents(
     temperature: float = 0.2,
     return_metadata: bool = True,
 ):
+    """
+    Process lab report documents by uploading to OpenAI, creating an assistant, and extracting insights.
+    Args:
+        docs: List of lab report documents with metadata and content references
+        prompt_instructions: Instructions to guide the assistant's analysis
+        openai_model: OpenAI model to use for analysis
+        temperature: Temperature setting for the assistant
+        return_metadata: Whether to include file metadata in the output (for debugging)
+    Returns:
+        Analysis results with optional metadata
+    """
     import io
 
-    logger.warning("Processing lab documents...")
+    logger.info("Starting lab document processing")
     store = get_summary_store()
     client = OpenAI(api_key=settings.openai.api_key)
 
-    VECTOR_STORE_ID = "vs_69c0e337b6308191aa44406c22b39c0e"
+    # Build a lookup of already-uploaded files (hash → file_id)
+    logger.info("[Step 1/4] Checking existing OpenAI files for reuse...")
+    existing_files = {f.filename: f.id for f in client.files.list().data}
+    logger.info(f"Found {len(existing_files)} existing file(s) in OpenAI")
 
-    # ---------------------------
-    # 1. Upload / Reuse PDF(s)
-    # ---------------------------
+    # 2. Upload or reuse PDFs
+    logger.info(f"[Step 2/4] Preparing {len(docs)} PDF file(s)...")
     uploads = []
-    multiple = len(docs) > 1
+    for i, doc in enumerate(docs, 1):
+        file_name = doc.get("file_name", "unknown")
+        logger.info(f"Processing document {i}/{len(docs)}: {file_name}")
 
-    for doc in docs:
         try:
             content_ref = doc.get("content_ref")
             if not content_ref:
-                logger.warning(f"No content_ref for document: {doc.get('file_name')}")
+                logger.warning(f"⚠️ Skipping '{file_name}' — no content_ref provided")
                 continue
 
             pdf_content = store.resolve(content_ref)
             if not pdf_content or not isinstance(pdf_content, bytes):
-                logger.warning(f"Could not resolve PDF content for ref: {content_ref}")
+                logger.warning(
+                    f"⚠️ Skipping '{file_name}' — could not resolve PDF content"
+                )
                 continue
 
-            short_hash = generate_doc_hash(doc)
+            short_hash = _generate_doc_hash(doc)
+            hashed_name = f"{short_hash}__{file_name}"
 
-            existing_file_id = find_openai_file_by_hash(client, short_hash)
-
-            if existing_file_id:
-                logger.info(f"✅ Reusing OpenAI file: {doc.get('file_name')}")
-                file_id = existing_file_id
+            # Check if already uploaded
+            if hashed_name in existing_files:
+                file_id = existing_files[hashed_name]
+                logger.info(f"♻️ Reusing existing file '{hashed_name}' — {file_id}")
             else:
-                original_name = doc.get("file_name", "lab_report.pdf")
-                filename = f"{short_hash}__{original_name}"
-
-                logger.info(f"⬆️ Uploading lab report: {filename}")
-
                 pdf_file = io.BytesIO(pdf_content)
-                pdf_file.name = filename
+                pdf_file.name = hashed_name
 
-                try:
-                    file_resp = client.files.create(
-                        file=pdf_file,
-                        purpose="assistants",
-                    )
-                    file_id = file_resp.id
-                except Exception as e:
-                    logger.error(f"❌ File upload failed: {e}")
-                    if hasattr(e, "response") and e.response:
-                        logger.error(e.response.text)
-                    continue
+                file_id = client.files.create(file=pdf_file, purpose="assistants").id
+                logger.info(
+                    f"⬆️ Uploaded '{hashed_name}' ({len(pdf_content)} bytes) — {file_id}"
+                )
 
             uploads.append(
                 {
                     "file_id": file_id,
-                    "filename": doc.get("file_name"),
+                    "filename": file_name,
                     "ticket": doc.get("ticket_number"),
                     "date": doc.get("date"),
                 }
             )
-
         except Exception as e:
-            logger.error(f"Failed to process {doc.get('file_name')}: {e}")
+            logger.error(f"❌ Failed to process '{file_name}': {e}")
+
+    logger.info(f"Summary: {len(uploads)}/{len(docs)} files ready")
 
     if not uploads:
+        logger.error("No documents available for analysis.")
         return "No documents available for analysis."
 
-    # ---------------------------
-    # 2. Ensure files in vector store (DEDUP)
-    # ---------------------------
-    try:
-        existing_files = client.vector_stores.files.list(VECTOR_STORE_ID)
-        existing_ids = {f.id for f in existing_files.data}
-
-        new_file_ids = []
-
-        for u in uploads:
-            if u["file_id"] not in existing_ids:
-                new_file_ids.append(u["file_id"])
-            else:
-                logger.info(f"✅ Already in vector store: {u['filename']}")
-
-        if new_file_ids:
-            logger.info(f"⬆️ Adding {len(new_file_ids)} file(s) to vector store")
-
-            client.vector_stores.file_batches.create_and_poll(
-                vector_store_id=VECTOR_STORE_ID,
-                file_ids=new_file_ids,
-            )
-        else:
-            logger.info("✅ No new files to add to vector store")
-
-    except Exception as e:
-        logger.error(f"❌ Vector store update failed: {e}")
-        if hasattr(e, "response") and e.response:
-            logger.error(e.response.text)
-        return "Failed to prepare documents for analysis."
-
-    # ---------------------------
-    # 3. Create assistant (WITH vector store)
-    # ---------------------------
-    assistant = client.beta.assistants.create(
-        name="Lab Report Processor",
-        instructions=prompt_instructions,
-        model=openai_model,
-        tools=[{"type": "file_search"}],
-        tool_resources={"file_search": {"vector_store_ids": [VECTOR_STORE_ID]}},
-        temperature=temperature,
-    )
-
-    # ---------------------------
-    # 4. Create thread + message (NO attachments)
-    # ---------------------------
-    thread = client.beta.threads.create()
+    # 3. Build user prompt
+    logger.info("[Step 3/4] Building user prompt...")
+    prefix = "**If the report contains patient age and/or gender, extract the details same as report.**\n\n"
+    multiple = len(uploads) > 1
 
     if multiple:
-        logger.warning("Multiple document analysis enabled.")
-        # Multiple = historical or many-doc analysis
+        logger.info(f"  Mode: Multi-document ({len(uploads)} files)")
         file_list = "\n".join(
             f"- {u['filename']} (Ticket {u['ticket']}, Date: {u['date']})"
             for u in uploads
         )
         user_prompt = (
-            f"Use the available lab reports to analyze historical trends:\n\n"
-            f"{file_list}\n\n"
-            f"Provide a clear longitudinal clinical summary."
+            f"{prefix}Use the available lab reports to analyze historical trends:\n\n"
+            f"{file_list}\n\nProvide a clear longitudinal clinical summary."
         )
     else:
-        logger.warning("Single document analysis enabled.")
-        # Single-doc analysis
-        u = uploads[0]
+        logger.info(f"  Mode: Single-document — {uploads[0]['filename']}")
         user_prompt = (
-            f"Use the available lab report {u['filename']} "
+            f"{prefix}Use the available lab report {uploads[0]['filename']} "
             f"and provide a clear clinical interpretation."
         )
 
+    # 4. Create assistant, attach files to message & run
+    logger.info("[Step 4/4] Creating assistant and running analysis...")
+    assistant = client.beta.assistants.create(
+        name="Lab Report Processor",
+        instructions=prompt_instructions,
+        model=openai_model,
+        tools=[{"type": "file_search"}],
+        temperature=temperature,
+    )
+
     try:
+        thread = client.beta.threads.create()
+
+        # Attach files directly — no persistent vector store needed
+        attachments = [
+            {"file_id": u["file_id"], "tools": [{"type": "file_search"}]}
+            for u in uploads
+        ]
+
         client.beta.threads.messages.create(
             thread_id=thread.id,
             role="user",
             content=user_prompt,
+            attachments=attachments,
         )
-    except Exception as e:
-        logger.error(f"❌ Message create failed: {e}")
-        if hasattr(e, "response") and e.response:
-            logger.error(e.response.text)
-        return "Failed to send message to assistant."
+        logger.info(f"  ✅ Message sent with {len(attachments)} attachment(s)")
 
-    # ---------------------------
-    # 5. Run assistant
-    # ---------------------------
-    try:
         run = client.beta.threads.runs.create_and_poll(
             thread_id=thread.id, assistant_id=assistant.id
         )
+
+        if run.status != "completed":
+            logger.error(f"  ❌ Run failed: {run.status}")
+            return f"Run failed: {run.status}"
+
+        # Extract result
+        logger.info("  Extracting response...")
+        messages = client.beta.threads.messages.list(
+            thread_id=thread.id, order="desc", limit=1
+        )
+        output = "".join(
+            block.text.value
+            for msg in messages.data
+            if msg.role == "assistant"
+            for block in msg.content
+            if hasattr(block, "text")
+        )
+
     except Exception as e:
-        logger.error(f"❌ Run failed: {e}")
-        if hasattr(e, "response") and e.response:
-            logger.error(e.response.text)
+        logger.error(f"  ❌ Assistant run failed: {e}")
         return "Run execution failed."
+    finally:
+        try:
+            client.beta.assistants.delete(assistant.id)
+            logger.info(f"  🗑️ Assistant cleaned up")
+        except Exception:
+            logger.warning(f"  ⚠️ Failed to delete assistant {assistant.id}")
 
-    if run.status != "completed":
-        return f"Run failed: {run.status}"
+    logger.info("✅ Lab document processing completed")
 
-    # ---------------------------
-    # 6. Extract result
-    # ---------------------------
-    messages = client.beta.threads.messages.list(
-        thread_id=thread.id,
-        order="desc",
-        limit=1,
-    )
-
-    output = ""
-    for msg in messages.data:
-        if msg.role == "assistant":
-            for block in msg.content:
-                if hasattr(block, "text"):
-                    output += block.text.value
-
-    # cleanup
-    try:
-        client.beta.assistants.delete(assistant.id)
-    except:
-        pass
     return {
-        "assessment_type": "labs",
-        "assessment_name": "labs",
+        "assessment_type": "Labs",
+        "assessment_name": "Lab Reports",
         "output": output,
     }
-    return (
-        {
-            "output": output,
-            "files": uploads,
-        }
-        if return_metadata
-        else output
-    )
 
 
 async def run_worker_analysis(
@@ -693,7 +646,6 @@ def create_parallel_batch_worker() -> Any:
                     results.extend(
                         [x for x in r if not isinstance(x, Exception) and x is not None]
                     )
-            print(results)
         logger.info(
             f"✅ Parallel processing complete: {len(results)} assessments analyzed"
         )

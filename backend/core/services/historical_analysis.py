@@ -365,13 +365,8 @@ class HistoricalAnalysisService:
         analysis = process_lab_documents(
             lab_docs, prompt_instructions=HISTORICAL_LAB_ANALYSIS_PROMPT
         )
-        if isinstance(analysis, dict):
-            logger.debug(
-                f"[lab_reports] Analysis returned dict, extracting 'output' field"
-            )
-            return analysis.get("output", "")
 
-        return analysis
+        return analysis["output"]
 
     def _analyze_assessment_type(
         self, assessment_type: str, assessment_data: List[Dict[str, Any]]

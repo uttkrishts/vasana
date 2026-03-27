@@ -3,7 +3,7 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from backend.core.chat import get_chat_agent
@@ -452,3 +452,82 @@ async def search_vector_store(query: str, k: int = 3, filter: Optional[str] = No
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+from backend.core.services.drill_down_service import (
+    get_full_analysis,
+    get_grouped_drill_down,
+)
+
+
+class SectionResponse(BaseModel):
+    heading: str
+    content: str
+    level: int
+
+
+class SourceGroupResponse(BaseModel):
+    source_id: int
+    source_name: str
+    source_category: str
+    assessment_type: str
+    focused_sections: list[SectionResponse]
+    total_sections: int
+    shown_sections: int
+
+
+class GroupedDrillDownResponse(BaseModel):
+    anchor_text: str
+    groups: list[SourceGroupResponse]
+    total_sources: int
+    shown_sources: int
+    remaining_sources: int
+
+
+class FullAnalysisResponse(BaseModel):
+    source_id: int
+    source_name: str
+    source_category: str
+    assessment_type: str
+    sections: list[SectionResponse]
+    total_sections: int
+    created_at: str | None = None
+
+
+@router.get("/drill-down", response_model=GroupedDrillDownResponse)
+def fetch_grouped_drill_down(
+    anchor: str = Query(..., description="The term the user clicked on"),
+    member_id: str = Query(...),
+    ticket_number: int = Query(...),
+    summary_id: int | None = Query(None),
+    max_sources: int = Query(3, ge=1, le=10),
+):
+    """
+    Fetch focused sections from all analyses that mention the clicked term.
+    Called when user clicks a linked term in the summary.
+    """
+    result = get_grouped_drill_down(
+        anchor_text=anchor,
+        member_id=member_id,
+        ticket_number=ticket_number,
+        summary_id=summary_id,
+        max_sources=max_sources,
+    )
+    if not result:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No analyses found mentioning '{anchor}'",
+        )
+    return result
+
+
+@router.get("/drill-down/{analysis_id}/full", response_model=FullAnalysisResponse)
+def fetch_full_analysis(analysis_id: int):
+    """
+    Fetch all sections of a single analysis.
+    Called when user clicks "Show Full Analysis" on a source group.
+    """
+    result = get_full_analysis(analysis_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    return result
