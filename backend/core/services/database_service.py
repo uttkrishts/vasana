@@ -1,6 +1,5 @@
 """Database service layer for the Health Summary System."""
 
-import hashlib
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,6 +19,7 @@ from backend.core.database.models import (
     HistoricalAnalysis,
     Summary,
 )
+from backend.core.utils.hashing import hash_source_data
 from backend.core.utils.serialization import serialize_for_json
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class SummaryService:
             if source_data:
                 # Serialize datetime objects for JSON storage
                 serialized_source_data = serialize_for_json(source_data)
-                source_hash = hashlib.sha256(str(source_data).encode()).hexdigest()
+                source_hash = hash_source_data(source_data)
 
             return self.repo.upsert_summary(
                 member_id=member_id,
@@ -114,27 +114,6 @@ class SummaryService:
         except Exception as e:
             logger.error(f"Error updating summary {summary_id} status to {status}: {e}")
             raise
-
-    def is_summary_cached(
-        self, member_id: str, ticket_number: int, source_data: Dict[str, Any]
-    ) -> bool:
-        """Check if a summary exists and is up-to-date based on source data hash."""
-        try:
-            existing_summary = self.get_summary(member_id, ticket_number)
-            if not existing_summary:
-                return False
-
-            # Check if source data matches
-            if source_data:
-                source_hash = hashlib.sha256(str(source_data).encode()).hexdigest()
-                return existing_summary.source_data_hash == source_hash
-
-            return True
-        except Exception as e:
-            logger.error(
-                f"Error checking summary cache for member {member_id}, ticket {ticket_number}: {e}"
-            )
-            return False
 
 
 class HistoricalAnalysisService:
@@ -301,7 +280,10 @@ class ChatService:
         self.repo = chat_repo
         from openai import OpenAI
 
-        self.llm = OpenAI()
+        from backend.config.settings import settings
+
+        self.llm = OpenAI(api_key=settings.openai.api_key)
+        self._model = settings.openai.model_supervisor
 
     def generate_title_if_missing(self, conversation_id: int):
         conversation = self.repo.get_by_id(conversation_id)
@@ -330,7 +312,7 @@ class ChatService:
         )
 
         result = self.llm.chat.completions.create(
-            model="gpt-5.1",
+            model=self._model,
             messages=[{"role": "user", "content": prompt}],
         )
         title = result.choices[0].message.content.strip()
@@ -549,90 +531,6 @@ class DatabaseIntegrationService:
         except Exception as e:
             logger.error(f"Failed to link worker analyses to summary {summary_id}: {e}")
 
-    def get_member_data_summary(self, member_id: str) -> Dict[str, Any]:
-        """Get a comprehensive summary of all data for a member."""
-        try:
-            member = self.member_service.get_member(member_id)
-            if not member:
-                return {"error": f"Member {member_id} not found"}
 
-            summaries = self.summary_service.get_member_summaries(member_id, limit=10)
-            latest_summary = self.summary_service.get_latest_summary(member_id)
-            analyses = self.historical_service.get_member_analyses(member_id, limit=5)
-            latest_analysis = self.historical_service.get_latest_analysis(member_id)
-            conversations = self.chat_service.get_member_conversations(
-                member_id, limit=5
-            )
-
-            return {
-                "member": {
-                    "member_id": member.member_id,
-                    "name": member.name,
-                    "email": member.email,
-                    "created_at": (
-                        member.created_at.isoformat() if member.created_at else None
-                    ),
-                    "is_active": member.is_active,
-                },
-                "summaries": {
-                    "total_count": len(summaries),
-                    "latest": {
-                        "ticket_number": (
-                            latest_summary.ticket_number if latest_summary else None
-                        ),
-                        "created_at": (
-                            latest_summary.created_at.isoformat()
-                            if latest_summary and latest_summary.created_at
-                            else None
-                        ),
-                        "status": (
-                            latest_summary.processing_status if latest_summary else None
-                        ),
-                    },
-                    "recent": [
-                        {
-                            "ticket_number": s.ticket_number,
-                            "created_at": (
-                                s.created_at.isoformat() if s.created_at else None
-                            ),
-                            "status": s.processing_status,
-                        }
-                        for s in summaries[:5]
-                    ],
-                },
-                "historical_analyses": {
-                    "total_count": len(analyses),
-                    "latest": {
-                        "tickets_analyzed": (
-                            len(latest_analysis.tickets_analyzed)
-                            if latest_analysis
-                            else 0
-                        ),
-                        "created_at": (
-                            latest_analysis.created_at.isoformat()
-                            if latest_analysis and latest_analysis.created_at
-                            else None
-                        ),
-                        "status": (
-                            latest_analysis.processing_status
-                            if latest_analysis
-                            else None
-                        ),
-                    },
-                },
-                "conversations": {
-                    "total_count": len(conversations),
-                    "active_count": len([c for c in conversations if c.is_active]),
-                },
-            }
-        except Exception as e:
-            logger.error(f"Error getting member data summary for {member_id}: {e}")
-            raise
-
-
-# Global service instances
+# Global service instance
 db_integration_service = DatabaseIntegrationService()
-summary_service = SummaryService()
-historical_analysis_service = HistoricalAnalysisService()
-chat_service = ChatService()
-expert_worker_analysis_service = ExpertWorkerAnalysisService()

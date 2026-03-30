@@ -1,6 +1,5 @@
 """Main orchestration logic for the health summary system."""
 
-import hashlib
 import json
 import logging
 import time
@@ -13,6 +12,7 @@ from backend.core.agents.summary_store import get_summary_store, reset_summary_s
 from backend.core.data import fetch_ticket_data, format_ticket_data
 from backend.core.services.database_service import db_integration_service
 from backend.core.services.plan_summarizer import extract_plan_field, summarize_plan
+from backend.core.utils.hashing import hash_source_data
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +88,7 @@ class HealthSummaryOrchestrator:
         logger.info("Step 2: Checking database cache...")
 
         # Use deterministic serialisation so identical data always produces the same hash
-        source_hash = hashlib.sha256(
-            json.dumps(raw_data, sort_keys=True, default=str).encode()
-        ).hexdigest()
+        source_hash = hash_source_data(raw_data)
 
         if not force_generate:
             existing_summary = db_integration_service.summary_service.get_summary(

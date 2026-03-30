@@ -8,13 +8,13 @@ from typing import Dict, List, Optional
 from langchain_community.callbacks import get_openai_callback
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import StructuredTool, tool
-from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
 from backend.config.settings import settings
 from backend.core.agents.summary_store import get_summary_store
 from backend.core.data import fetch_ticket_data
 from backend.core.data.formatter import make_serializable
+from backend.core.llm import get_llm
 from backend.core.prompts import PROMPTS
 from backend.core.services import get_user_service
 
@@ -95,9 +95,9 @@ def get_labs_data(**kwargs) -> str:
         JSON string with labs data
     """
     store = get_summary_store()
-    print(store._store)
+    logger.debug("Summary store contents: %s", store._store)
     lab_reports = store.list_references("lab_reports")
-    print(f"Lab reports in summary store: {lab_reports}")
+    logger.debug("Lab reports in summary store: %s", lab_reports)
     if "error" in lab_reports:
         return None
     return json.dumps(make_serializable(lab_reports), ensure_ascii=False, indent=2)
@@ -221,13 +221,7 @@ class HealthSummaryChatAgent:
         self,
     ):
         """Initialize the chat agent with tools."""
-        self.model = ChatOpenAI(
-            api_key=settings.openai.api_key,
-            model=settings.openai.model_supervisor,
-            temperature=0.3,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        self.model = get_llm("supervisor", temperature=0.3)
 
         # Create tools list
         self.tools = [

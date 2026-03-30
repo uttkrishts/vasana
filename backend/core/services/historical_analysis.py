@@ -4,13 +4,13 @@ Historical health data analysis service for tracking health changes over time.
 
 import logging
 import time
+from functools import lru_cache
 from typing import Any, Dict, List
 
 from langchain.schema import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 
-from backend.config.settings import settings
 from backend.core.agents.workers import process_lab_documents
+from backend.core.llm import get_llm
 from backend.core.prompts.templates import (
     HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT,
     HISTORICAL_OVERALL_ANALYSIS_PROMPT,
@@ -26,13 +26,7 @@ class HistoricalAnalysisService:
 
     def __init__(self):
         """Initialize the historical analysis service."""
-        self.llm = ChatOpenAI(
-            model=settings.openai.model_supervisor,
-            temperature=0.3,
-            api_key=settings.openai.api_key,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        self.llm = get_llm("supervisor", temperature=0.3)
 
         self._user_fetch_cache: Dict[str, Any] = {}
 
@@ -70,16 +64,10 @@ class HistoricalAnalysisService:
         logger.info(f"Analyzing historical trends for {len(tickets)} tickets...")
         start_time = time.time()
 
-        # Extract member_id from tickets if not provided
-        try:
-            if not member_id and tickets:
-                first_ticket_num = tickets[0]["ticket_number"]
-                assert member_id, "member_id is empty"
-        except Exception as e:
-            logger.warning(
-                f"Could not extract member_id for ticket {first_ticket_num}: {e}"
-            )
-            member_id = f"ticket_{first_ticket_num}"
+        # Validate member_id
+        if not member_id:
+            logger.error("member_id is required for historical analysis")
+            raise ValueError("member_id is required")
 
         logger.info(f"Processing historical analysis for member_id: {member_id}")
 
@@ -496,149 +484,12 @@ class HistoricalAnalysisService:
             # Handle other types (strings, numbers, etc.)
             return f"  {str(data)}"
 
-    def _extract_key_metrics(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Extract key health metrics from ticket data for comparison.
-        Args:
-            data: Raw ticket data
-        Returns:
-            Dictionary of key metrics
-        """
-        metrics = {
-            "ticket_number": data.get("ticket_number"),
-            "vitals": {},
-            "cpet": {},
-            "imaging": {},
-            "assessments": {},
-        }
-
-        # Extract vital signs
-        if data.get("vitals"):
-            vitals = data["vitals"]
-            metrics["vitals"] = {
-                "weight": vitals.get("weight"),
-                "bmi": vitals.get("bmi"),
-                "body_fat": vitals.get("body_fat_percentage"),
-                "systolic_bp": vitals.get("systolic_bp"),
-                "diastolic_bp": vitals.get("diastolic_bp"),
-                "heart_rate": vitals.get("heart_rate"),
-                "vo2_max": vitals.get("vo2_max"),
-            }
-
-        # Extract CPET summary
-        if data.get("cpet_summary"):
-            cpet = data["cpet_summary"]
-            metrics["cpet"] = {
-                "interpretation": cpet.get("INTERPRETATION", {}).get("value"),
-                "aerobic_fitness": cpet.get("AEROBIC FITNESS", {}).get("value"),
-            }
-
-        # Extract imaging findings
-        if data.get("xray"):
-            xray = data["xray"]
-            metrics["imaging"]["xray"] = xray.get("findings")
-
-        if data.get("ultrasound"):
-            ultrasound = data["ultrasound"]
-            if isinstance(ultrasound, dict) and ultrasound.get("ultrasound"):
-                us_data = ultrasound["ultrasound"]
-                metrics["imaging"]["ultrasound"] = {
-                    "liver_findings": us_data.get("liver_findings"),
-                    "visceral_fat": us_data.get("visceral_fat_thickness"),
-                }
-
-        return metrics
-
-    def _generate_overall_analysis(
-        self, assessment_analyses: List[Dict[str, Any]]
-    ) -> tuple:
-        """
-        Generate overall historical analysis from assessment-specific analyses.
-        Args:
-            assessment_analyses: List of individual assessment analyses
-        Returns:
-            Tuple of (overall_analysis_text, usage_metadata)
-        """
-        # Get system prompt from templates
-        system_prompt = HISTORICAL_OVERALL_ANALYSIS_PROMPT
-
-        # Format assessment analyses
-        analyses_text = "\n\n".join(
-            [
-                f"### {analysis['assessment_name']} Analysis\n{analysis['analysis']}"
-                for analysis in assessment_analyses
-            ]
-        )
-
-        user_prompt = f"""Based on the following individual assessment analyses across multiple visits:
-
-{analyses_text}
-
-Please provide an integrated overall historical analysis that synthesizes these findings into a cohesive clinical picture."""
-
-        try:
-            messages = [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
-            ]
-
-            response = self.llm.invoke(messages)
-            usage = getattr(response, "usage_metadata", None)
-            return response.content, usage
-
-        except Exception as e:
-            logger.error(f"Error generating overall analysis: {e}")
-            return (
-                "Unable to generate overall historical analysis due to an error.",
-                None,
-            )
-
-    def _format_historical_data(self, historical_data: List[Dict[str, Any]]) -> str:
-        """
-        Format historical data for LLM consumption.
-
-        Args:
-            historical_data: List of historical ticket data
-
-        Returns:
-            Formatted string
-        """
-        if not historical_data:
-            return "No historical data available."
-
-        formatted = []
-
-        def add_section(title: str, section: Dict[str, Any], key_format="default"):
-            if not section:
-                return
-            formatted.append(f"\n{title}:")
-            for key, value in section.items():
-                if value is None:
-                    continue
-                if key_format == "upper":
-                    k = key.upper()
-                else:
-                    k = key.replace("_", " ").title()
-                formatted.append(f"  - {k}: {value}")
-
-        for entry in reversed(historical_data):  # oldest → newest
-            ticket_num = entry.get("ticket_number")
-            date = entry.get("date", "Unknown")
-            data = entry.get("data", {})
-
-            formatted.append(f"\n--- Ticket {ticket_num} ({date}) ---")
-
-            add_section("Vitals", data.get("vitals", {}))
-            add_section("CPET", data.get("cpet", {}))
-            add_section("Imaging", data.get("imaging", {}), key_format="upper")
-
-        return "\n".join(formatted)
-
 
 # Convenience function
+@lru_cache(maxsize=1)
 def get_historical_analysis_service() -> HistoricalAnalysisService:
     """
-    Get an instance of the HistoricalAnalysisService.
+    Get a cached instance of the HistoricalAnalysisService.
 
     Returns:
         HistoricalAnalysisService instance

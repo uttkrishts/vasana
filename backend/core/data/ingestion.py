@@ -260,6 +260,7 @@ class DataIngestionPipeline:
             for doc in results:
                 # Construct the S3 path with prefix
                 s3_path = None
+                content_ref = None
                 if "path" in doc and doc["path"]:
                     s3_path = f"vasana-frontline-share/{doc['path'].lstrip('/')}"
 
@@ -295,13 +296,16 @@ class DataIngestionPipeline:
 
                 # Update the path in the document metadata
                 doc["path"] = s3_path
-                processed_docs.append(
-                    {
-                        "content_ref": content_ref,
-                        "content_type": "application/pdf",
-                        "file_name": doc["document_name"],
-                    }
-                )
+
+                # Only add documents that have a valid content reference
+                if content_ref:
+                    processed_docs.append(
+                        {
+                            "content_ref": content_ref,
+                            "content_type": "application/pdf",
+                            "file_name": doc["document_name"],
+                        }
+                    )
 
             return processed_docs
 

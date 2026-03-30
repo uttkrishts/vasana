@@ -2,11 +2,9 @@
 
 from typing import Any
 
-from langchain_openai import ChatOpenAI
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import create_react_agent
 
-from backend.config.settings import settings
 from backend.core.agents.workers import (
     create_lab_report_worker,
     create_parallel_batch_worker,
@@ -14,6 +12,7 @@ from backend.core.agents.workers import (
     create_retrieve_content_tool,
     create_worker_tool,
 )
+from backend.core.llm import get_llm
 from backend.core.prompts import PROMPTS
 
 
@@ -30,13 +29,7 @@ def build_supervisor(
         Compiled supervisor agent
     """
     # Create supervisor model
-    supervisor_model = ChatOpenAI(
-        api_key=settings.openai.api_key,
-        model=settings.openai.model_supervisor,
-        temperature=settings.openai.temperature_supervisor,
-        timeout=settings.openai.timeout,
-        max_retries=settings.openai.max_retries,
-    )
+    supervisor_model = get_llm("supervisor")
     prompt = PROMPTS["member_facing_summary"] if for_member else PROMPTS["supervisor"]
     if use_parallel:
         # Use parallel batch worker for significantly faster processing

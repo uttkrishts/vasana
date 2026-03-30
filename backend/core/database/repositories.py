@@ -1,7 +1,7 @@
 """Repository classes for database operations."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, List, Optional
 
 from sqlalchemy import and_, desc
@@ -65,7 +65,7 @@ class BaseRepository:
             if instance:
                 for key, value in kwargs.items():
                     setattr(instance, key, value)
-                instance.updated_at = datetime.utcnow()
+                instance.updated_at = datetime.now(timezone.utc)
                 db.flush()
                 db.refresh(instance)
             return detach_from_session(db, instance)
@@ -191,7 +191,7 @@ class SummaryRepository(BaseRepository):
             if existing:
                 # Update existing summary
                 existing.summary_text = summary_text
-                existing.updated_at = datetime.utcnow()
+                existing.updated_at = datetime.now(timezone.utc)
 
                 # Update other fields if provided
                 for key, value in kwargs.items():

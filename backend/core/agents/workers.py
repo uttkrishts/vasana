@@ -10,12 +10,12 @@ from typing import Any, Dict, List
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
 from openai import OpenAI
 
 from backend.config.settings import settings
 from backend.core.agents.models import AssessmentItem, WorkerBatchArgs
-from backend.core.agents.summary_store import get_summary_store
+from backend.core.agents.summary_store import SummaryStore, get_summary_store
+from backend.core.llm import get_llm
 from backend.core.prompts import PROMPTS
 from backend.core.utils.parallel import run_parallel
 
@@ -54,8 +54,40 @@ def _save_worker_results_bg(worker_type: str, results: list) -> None:
     t.start()
 
 
+def _extract_lab_doc_metadata(
+    items: List[AssessmentItem],
+    store: SummaryStore,
+) -> List[Dict[str, Any]]:
+    """Extract lab document metadata from assessment items.
+
+    Resolves payload references and returns a flat list of
+    ``{file_name, content_ref, file_path}`` dicts suitable for
+    ``process_lab_documents``.
+    """
+    all_lab_docs: List[Dict[str, Any]] = []
+    for item in items:
+        try:
+            resolved_payload = store.resolve(item.payload)
+            lab_documents = (
+                resolved_payload if isinstance(resolved_payload, list) else []
+            )
+            for doc in lab_documents:
+                all_lab_docs.append(
+                    {
+                        "file_name": doc.get("file_name"),
+                        "content_ref": doc.get("content_ref"),
+                        "file_path": doc.get("file_path"),
+                    }
+                )
+        except Exception as e:
+            logger.error(
+                f"Error extracting lab doc metadata for {item.assessment_name}: {e}"
+            )
+    return all_lab_docs
+
+
 def run_worker_analysis_sync(
-    model: ChatOpenAI,
+    model,
     prompt: str,
     item: AssessmentItem,
 ) -> Dict[str, Any]:
@@ -272,7 +304,7 @@ def process_lab_documents(
 
 
 async def run_worker_analysis(
-    model: ChatOpenAI,
+    model,
     prompt: str,
     item: AssessmentItem,
 ) -> Dict[str, Any]:
@@ -298,13 +330,7 @@ async def run_worker_analysis(
 
 def create_worker_tool(worker_type: str) -> Any:
     """Create a worker tool for a specific type."""
-    worker_model = ChatOpenAI(
-        api_key=settings.openai.api_key,
-        model=settings.openai.model_worker,
-        temperature=settings.openai.temperature_worker,
-        timeout=settings.openai.timeout,
-        max_retries=settings.openai.max_retries,
-    )
+    worker_model = get_llm("worker")
 
     prompt_map = {
         "wellness": PROMPTS["wellness_worker"],
@@ -375,38 +401,8 @@ def create_lab_report_worker() -> Any:
 
         results = []
 
-        # Collect all documents from all items
-        all_lab_docs = []
-        for item in filtered:
-            try:
-                # Resolve payload reference if it's a store ref
-                resolved_payload = store.resolve(item.payload)
-                # Get lab documents from payload
-                lab_documents = (
-                    resolved_payload if isinstance(resolved_payload, list) else []
-                )
-                # Add document info with clients (only metadata, not binary content)
-                for doc in lab_documents:
-                    # Filter out any binary content fields, keep only metadata
-                    doc_metadata = {
-                        "file_name": doc.get("file_name"),
-                        "content_ref": doc.get("content_ref"),
-                        "file_path": doc.get("file_path"),
-                    }
-                    all_lab_docs.append(doc_metadata)
-
-            except Exception as e:
-                logger.error(
-                    f"Error processing lab assessment {item.assessment_name}: {str(e)}"
-                )
-                results.append(
-                    {
-                        "assessment_type": "labs",
-                        "assessment_name": item.assessment_name,
-                        "output": f"Error processing lab assessment: {str(e)}",
-                        "error": str(e),
-                    }
-                )
+        # Collect all documents from all items using shared helper
+        all_lab_docs = _extract_lab_doc_metadata(filtered, store)
 
         # Process all lab documents in parallel
         if all_lab_docs:
@@ -486,13 +482,7 @@ def create_plan_expert_tool() -> Any:
             except (json.JSONDecodeError, TypeError):
                 resolved_reports = assessment_reports
 
-        model = ChatOpenAI(
-            api_key=settings.openai.api_key,
-            model=settings.openai.model_worker,
-            temperature=0.3,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        model = get_llm("worker", temperature=0.3)
 
         messages = [
             SystemMessage(content=PROMPTS["plan_expert"]),
@@ -525,13 +515,7 @@ def create_nutrition_expert_tool() -> Any:
         # Resolve reference if provided
         resolved_summary = store.resolve(clinical_summary)
 
-        model = ChatOpenAI(
-            api_key=settings.openai.api_key,
-            model=settings.openai.model_worker,
-            temperature=0.3,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        model = get_llm("worker", temperature=0.3)
 
         messages = [
             SystemMessage(content=PROMPTS["nutrition_expert"]),
@@ -554,13 +538,7 @@ def create_parallel_batch_worker() -> Any:
     Create a parallel batch worker that processes all assessments concurrently.
     This significantly speeds up summary generation for single tickets.
     """
-    worker_model = ChatOpenAI(
-        api_key=settings.openai.api_key,
-        model=settings.openai.model_worker,
-        temperature=settings.openai.temperature_worker,
-        timeout=settings.openai.timeout,
-        max_retries=settings.openai.max_retries,
-    )
+    worker_model = get_llm("worker")
 
     @tool(args_schema=WorkerBatchArgs)
     def parallel_assessment_batch_worker(items: List[AssessmentItem]) -> str:
@@ -609,24 +587,10 @@ def create_parallel_batch_worker() -> Any:
         # Process lab reports in parallel (already implemented)
         if lab_items:
             logger.info(f"Processing {len(lab_items)} lab reports...")
-            # Get lab documents from payload (resolve refs first)
-            all_lab_docs = []
-            for item in lab_items:
-                resolved_payload = store.resolve(item.payload)
-                lab_documents = (
-                    resolved_payload if isinstance(resolved_payload, list) else []
-                )
-                for doc in lab_documents:
-                    # Only pass metadata, not binary content (content is retrieved via content_ref)
-                    doc_metadata = {
-                        "file_name": doc.get("file_name"),
-                        "content_ref": doc.get("content_ref"),
-                        "file_path": doc.get("file_path"),
-                    }
-                    all_lab_docs.append(doc_metadata)
+            # Get lab documents from payload using shared helper
+            all_lab_docs = _extract_lab_doc_metadata(lab_items, store)
 
             if all_lab_docs:
-
                 worker_fn = partial(
                     process_lab_documents,
                     prompt_instructions=PROMPTS["lab_report_worker"],

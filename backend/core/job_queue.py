@@ -36,7 +36,7 @@ def enqueue_summary_job(
     Returns:
         Job ID
     """
-    from backend.core.workers import generate_summary_task
+    from backend.core.tasks import generate_summary_task
 
     job = summary_queue.enqueue(
         generate_summary_task,
@@ -65,7 +65,7 @@ def enqueue_historical_job(
     Returns:
         Job ID
     """
-    from backend.core.workers import generate_historical_task
+    from backend.core.tasks import generate_historical_task
 
     job = historical_queue.enqueue(
         generate_historical_task,
