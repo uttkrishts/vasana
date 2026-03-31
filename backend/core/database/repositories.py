@@ -1,7 +1,7 @@
 """Repository classes for database operations."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, List, Optional
 
 from sqlalchemy import and_, desc
@@ -11,6 +11,7 @@ from .models import (
     AssessmentAnalysis,
     ChatConversation,
     ChatMessage,
+    ExpertWorkerAnalysis,
     HistoricalAnalysis,
     Summary,
 )
@@ -64,7 +65,7 @@ class BaseRepository:
             if instance:
                 for key, value in kwargs.items():
                     setattr(instance, key, value)
-                instance.updated_at = datetime.utcnow()
+                instance.updated_at = datetime.now(timezone.utc)
                 db.flush()
                 db.refresh(instance)
             return detach_from_session(db, instance)
@@ -190,7 +191,7 @@ class SummaryRepository(BaseRepository):
             if existing:
                 # Update existing summary
                 existing.summary_text = summary_text
-                existing.updated_at = datetime.utcnow()
+                existing.updated_at = datetime.now(timezone.utc)
 
                 # Update other fields if provided
                 for key, value in kwargs.items():
@@ -485,8 +486,133 @@ class ChatRepository(BaseRepository):
             return detach_from_session(db, conversation)
 
 
+class ExpertWorkerAnalysisRepository(BaseRepository):
+    """Repository for ExpertWorkerAnalysis operations."""
+
+    def __init__(self):
+        super().__init__(ExpertWorkerAnalysis)
+
+    def bulk_create(self, records: List[dict]) -> List[ExpertWorkerAnalysis]:
+        """Batch-insert multiple expert worker analysis rows."""
+        if not records:
+            return []
+        with get_cache_db_session_context() as db:
+            instances = [ExpertWorkerAnalysis(**r) for r in records]
+            db.add_all(instances)
+            db.flush()
+            for inst in instances:
+                db.refresh(inst)
+            return detach_from_session(db, instances)
+
+    def link_to_summary(
+        self, member_id: str, ticket_number: int, summary_id: int
+    ) -> int:
+        """
+        Backfill summary_id for all rows matching member_id + ticket_number.
+        Returns the count of updated rows.
+        """
+        with get_cache_db_session_context() as db:
+            updated = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    and_(
+                        ExpertWorkerAnalysis.member_id == member_id,
+                        ExpertWorkerAnalysis.ticket_number == ticket_number,
+                        ExpertWorkerAnalysis.summary_id.is_(None),
+                    )
+                )
+                .update({"summary_id": summary_id}, synchronize_session=False)
+            )
+            db.flush()
+            return updated
+
+    def get_by_summary(self, summary_id: int) -> List[ExpertWorkerAnalysis]:
+        """Get latest batch of expert worker analyses for a given summary."""
+        with get_cache_db_session_context() as db:
+
+            # Step 1: Get latest record
+            latest = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(ExpertWorkerAnalysis.summary_id == summary_id)
+                .order_by(desc(ExpertWorkerAnalysis.created_at))
+                .first()
+            )
+
+            if not latest:
+                return []
+
+            from datetime import timedelta
+
+            # Step 2: Fetch all analyses in same time window
+            instances = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    ExpertWorkerAnalysis.summary_id == summary_id,
+                    ExpertWorkerAnalysis.created_at
+                    >= latest.created_at - timedelta(seconds=2),
+                    ExpertWorkerAnalysis.created_at
+                    <= latest.created_at + timedelta(seconds=2),
+                )
+                .order_by(
+                    ExpertWorkerAnalysis.worker_type,
+                    ExpertWorkerAnalysis.assessment_name,
+                )
+                .all()
+            )
+
+            return detach_from_session(db, instances)
+
+    def get_by_member_ticket(self, member_id: str, ticket_number: int):
+        """Get all expert worker analyses for a given member_id and ticket_number."""
+        with get_cache_db_session_context() as db:
+
+            latest = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    ExpertWorkerAnalysis.member_id == member_id,
+                    ExpertWorkerAnalysis.ticket_number == ticket_number,
+                )
+                .order_by(desc(ExpertWorkerAnalysis.created_at))
+                .first()
+            )
+
+            if not latest:
+                return []
+
+            from datetime import timedelta
+
+            instances = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(
+                    ExpertWorkerAnalysis.member_id == member_id,
+                    ExpertWorkerAnalysis.ticket_number == ticket_number,
+                    ExpertWorkerAnalysis.created_at
+                    >= latest.created_at - timedelta(seconds=2),
+                    ExpertWorkerAnalysis.created_at
+                    <= latest.created_at + timedelta(seconds=2),
+                )
+                .order_by(desc(ExpertWorkerAnalysis.created_at))
+                .all()
+            )
+
+            return detach_from_session(db, instances)
+
+    def get_by_id(self, analysis_id: int) -> ExpertWorkerAnalysis | None:
+        """Fetch a single expert worker analysis by primary key."""
+        with get_cache_db_session_context() as db:
+            instance = (
+                db.query(ExpertWorkerAnalysis)
+                .filter(ExpertWorkerAnalysis.id == analysis_id)
+                .first()
+            )
+            if instance:
+                return detach_from_session(db, [instance])[0]
+            return None
+
+
 # Repository instances
 summary_repo = SummaryRepository()
 historical_analysis_repo = HistoricalAnalysisRepository()
 assessment_analysis_repo = AssessmentAnalysisRepository()
 chat_repo = ChatRepository()
+expert_worker_analysis_repo = ExpertWorkerAnalysisRepository()

@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from langchain_community.callbacks.manager import get_openai_callback
 from rq import get_current_job
@@ -23,10 +23,12 @@ def generate_summary_task(
     """
     from backend.core.job_queue import update_job_progress
     from backend.core.orchestrator import get_orchestrator
+    from backend.core.services.drill_down_service import build_drill_downs
     from backend.core.services.user_service import get_user_service
 
     job = get_current_job()
     start_time = time.time()
+    latest_ticket = "unknown"
 
     try:
         update_job_progress(job, 5, "📋 Fetching user tickets...")
@@ -41,7 +43,7 @@ def generate_summary_task(
         orchestrator = get_orchestrator()
         update_job_progress(job, 15, "🧠 Generating summary...")
         with get_openai_callback() as cb:
-            latest_summary, cached = orchestrator.generate_summary(
+            result = orchestrator.generate_summary(
                 latest_ticket,
                 member_id=user_id,
                 force_generate=force_regenerate,
@@ -50,6 +52,9 @@ def generate_summary_task(
                 token_callback=cb,
             )
 
+        drill_downs = build_drill_downs(
+            result["summary"], user_id, latest_ticket, summary_id=result["summary_id"]
+        )
         token_usage = {
             "input_tokens": cb.prompt_tokens,
             "output_tokens": cb.completion_tokens,
@@ -65,10 +70,11 @@ def generate_summary_task(
             "user_id": user_id,
             "latest_ticket": latest_ticket,
             "total_tickets": len(tickets),
-            "summary": latest_summary or "",
+            "summary": result["summary"] or "",
+            "drill_downs": [d.to_dict() for d in drill_downs],
             "historical_analysis": "",
             "status": "success",
-            "cached": cached,
+            "cached": result["cached"],
             "processing_time": processing_time,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "token_usage": token_usage,
@@ -87,16 +93,12 @@ def generate_historical_task(
 ) -> Dict[str, Any]:
     """
     Worker task to generate historical analysis.
-
     Args:
         user_id: User ID
-        latest_summary: Optional latest summary (if None, will generate it)
-
     Returns:
         Historical analysis result
     """
     from backend.core.job_queue import update_job_progress
-    from backend.core.orchestrator import get_orchestrator
     from backend.core.services.historical_analysis import (
         get_historical_analysis_service,
     )

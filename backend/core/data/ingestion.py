@@ -7,14 +7,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-import pandas as pd
 import psycopg2
 
 from backend.config.settings import settings
 from backend.core.agents.summary_store import get_summary_store
 from backend.core.database.query_builder import create_query_builder
 from backend.core.services.s3_service import S3Service
-from backend.core.utils.database import fetch_dataframe, fetch_dict, fetch_one_dict
+from backend.core.utils.database import fetch_dict, fetch_one_dict
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +36,6 @@ class DataIngestionPipeline:
     def __init__(self, schema: str = None):
         """
         Initialize the data ingestion pipeline.
-
         Args:
             schema: Database schema to use (defaults to settings)
         """
@@ -262,6 +260,7 @@ class DataIngestionPipeline:
             for doc in results:
                 # Construct the S3 path with prefix
                 s3_path = None
+                content_ref = None
                 if "path" in doc and doc["path"]:
                     s3_path = f"vasana-frontline-share/{doc['path'].lstrip('/')}"
 
@@ -297,13 +296,16 @@ class DataIngestionPipeline:
 
                 # Update the path in the document metadata
                 doc["path"] = s3_path
-                processed_docs.append(
-                    {
-                        "content_ref": content_ref,
-                        "content_type": "application/pdf",
-                        "file_name": doc["document_name"],
-                    }
-                )
+
+                # Only add documents that have a valid content reference
+                if content_ref:
+                    processed_docs.append(
+                        {
+                            "content_ref": content_ref,
+                            "content_type": "application/pdf",
+                            "file_name": doc["document_name"],
+                        }
+                    )
 
             return processed_docs
 
@@ -338,16 +340,13 @@ class DataIngestionPipeline:
     ) -> Dict[str, Any]:
         """
         Ingest all data for a given ticket number.
-
         Args:
             ticket_number: Ticket number to fetch data for
             fields: Optional list of data categories to fetch.
                 - None or [] → fetch all categories
                 - ["vitals", "xray"] → fetch only these fields
-
         Returns:
             Dictionary containing all fetched data organized by category
-
         Raises:
             ValueError: If ticket doesn't exist or is invalid
             Exception: If data fetching fails
@@ -417,11 +416,9 @@ class DataIngestionPipeline:
     def fetch_vasana_type(self, conn, user_id: int) -> Optional[str]:
         """
         Fetch the Vasana type for a given user ID.
-
         Args:
             conn: Database connection
             user_id: User ID to fetch Vasana type for
-
         Returns:
             Vasana type as a string, or None if not found
         """
@@ -447,29 +444,36 @@ class DataIngestionPipeline:
         return None
 
 
+def _get_pipeline(schema: str = None) -> DataIngestionPipeline:
+    """Get or create a reusable DataIngestionPipeline instance.
+
+    The pipeline has instance-level caches for ticket context and user data
+    that only work if the same instance is reused across calls.
+    """
+    if not hasattr(_get_pipeline, "_instance") or _get_pipeline._instance is None:
+        _get_pipeline._instance = DataIngestionPipeline(schema=schema)
+    return _get_pipeline._instance
+
+
 def fetch_ticket_data(ticket_number: int, fields: Optional[List[str]] = None):
     """
     Convenience function to fetch all data for a ticket.
-
     Args:
         ticket_number: Ticket number to fetch
         fields: List of fields to fetch (None or [] → fetch all).
-
     Returns:
         Dictionary containing ticket_number and requested field data.
     """
-    pipeline = DataIngestionPipeline()
+    pipeline = _get_pipeline()
     return pipeline.ingest_ticket_data(ticket_number, fields)
 
 
 def fetch_vasana_type(user_id: int, schema: str = None) -> Optional[str]:
     """
     Convenience function to fetch Vasana type for a user.
-
     Args:
         user_id: User ID to fetch Vasana type for
         schema: Optional database schema (defaults to settings)
-
     Returns:
         Vasana type as a string, or None if not found
     """

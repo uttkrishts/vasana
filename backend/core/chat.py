@@ -3,22 +3,22 @@
 import functools
 import json
 import logging
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 from langchain_community.callbacks import get_openai_callback
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import StructuredTool, tool
-from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
-from backend.config.settings import settings
+from backend.core.agents.summary_store import get_summary_store
 from backend.core.data import fetch_ticket_data
 from backend.core.data.formatter import make_serializable
+from backend.core.llm import get_llm
 from backend.core.prompts import PROMPTS
 from backend.core.services import get_user_service
 
 logger = logging.getLogger(__name__)
-user_service = get_user_service()
 
 
 def inject_member_id(tool, **kwargs) -> StructuredTool:
@@ -55,7 +55,7 @@ def collect_ticket_data(member_id: int, fields: Optional[list[str]] = None) -> d
         }
     """
     try:
-        tickets = user_service.get_user_tickets(member_id)
+        tickets = get_user_service().get_user_tickets(member_id)
         ticket_numbers = [
             t.get("ticket_number") for t in tickets if t.get("ticket_number")
         ]
@@ -84,6 +84,24 @@ def collect_ticket_data(member_id: int, fields: Optional[list[str]] = None) -> d
 
 
 # Data retrieval tools for chat agent
+@tool
+def get_labs_data(**kwargs) -> str:
+    """
+    Retrieve detailed labs data for a member.
+    Use this when user asks about specific lab results, blood tests, metabolic panels, etc.
+
+    Returns:
+        JSON string with labs data
+    """
+    store = get_summary_store()
+    logger.debug("Summary store contents: %s", store._store)
+    lab_reports = store.list_references("lab_reports")
+    logger.debug("Lab reports in summary store: %s", lab_reports)
+    if "error" in lab_reports:
+        return None
+    return json.dumps(make_serializable(lab_reports), ensure_ascii=False, indent=2)
+
+
 @tool
 def get_vitals_data(**kwargs) -> str:
     """
@@ -202,19 +220,14 @@ class HealthSummaryChatAgent:
         self,
     ):
         """Initialize the chat agent with tools."""
-        self.model = ChatOpenAI(
-            api_key=settings.openai.api_key,
-            model=settings.openai.model_supervisor,
-            temperature=0.3,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        self.model = get_llm("supervisor", temperature=0.3)
 
         # Create tools list
         self.tools = [
             get_vitals_data,
             get_cpet_data,
             get_imaging_data,
+            get_labs_data,
             get_all_assessment_data,
             search_vector_store,
         ]
@@ -347,13 +360,7 @@ class HealthSummaryChatAgent:
             raise
 
 
-# Singleton instance
-_chat_agent = None
-
-
+@lru_cache(maxsize=1)
 def get_chat_agent() -> HealthSummaryChatAgent:
     """Get the global chat agent instance."""
-    global _chat_agent
-    if _chat_agent is None:
-        _chat_agent = HealthSummaryChatAgent()
-    return _chat_agent
+    return HealthSummaryChatAgent()

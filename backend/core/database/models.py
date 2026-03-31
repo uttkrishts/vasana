@@ -76,6 +76,11 @@ class Summary(Base):
     chat_conversations: Mapped[List["ChatConversation"]] = relationship(
         "ChatConversation", back_populates="context_summary"
     )
+    expert_worker_analyses: Mapped[List["ExpertWorkerAnalysis"]] = relationship(
+        "ExpertWorkerAnalysis",
+        back_populates="summary",
+        cascade="all, delete-orphan",
+    )
 
     # Indexes and constraints
     __table_args__ = (
@@ -215,6 +220,67 @@ class AssessmentAnalysis(Base):
 
     def __repr__(self):
         return f"<AssessmentAnalysis(id={self.id}, type='{self.assessment_type}', name='{self.assessment_name}')>"
+
+
+class ExpertWorkerAnalysis(Base):
+    """
+    Stores the raw output from each expert worker (wellness, behavior, physical,
+    labs, parallel_batch) for a given assessment item.
+    Saved immediately when the LLM responds (via background thread) and linked
+    to the parent Summary once that record is persisted.
+    """
+
+    __tablename__ = "expert_worker_analyses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+
+    # Parent summary reference — nullable; backfilled after summary is saved
+    summary_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        ForeignKey("summaries.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    # Run identity — always present so rows are traceable even without a summary
+    member_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    ticket_number: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+
+    # Worker classification
+    worker_type: Mapped[str] = mapped_column(
+        String(50), nullable=False
+    )  # wellness, behavior, physical, labs, parallel_batch
+    assessment_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    assessment_name: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # LLM output
+    analysis_text: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    # Relationship
+    summary: Mapped[Optional["Summary"]] = relationship(
+        "Summary", back_populates="expert_worker_analyses"
+    )
+
+    # Indexes
+    __table_args__ = (
+        Index("ix_ewa_member_ticket", "member_id", "ticket_number"),
+        Index("ix_ewa_worker_type", "worker_type", "assessment_type"),
+        Index("ix_ewa_summary_id", "summary_id"),
+    )
+
+    def __repr__(self):
+        return (
+            f"<ExpertWorkerAnalysis(id={self.id}, worker='{self.worker_type}', "
+            f"name='{self.assessment_name}', summary_id={self.summary_id})>"
+        )
 
 
 class ChatConversation(Base):

@@ -58,6 +58,9 @@ class SummaryStore:
         self._ttl_seconds = ttl_seconds
         self._cleanup_interval = cleanup_interval
         self._last_cleanup = 0.0  # Track last cleanup time (monotonic)
+        self._run_context: Optional[dict] = (
+            None  # {member_id, ticket_number} for current run
+        )
 
     def _evict_if_needed(self):
         """
@@ -220,6 +223,16 @@ class SummaryStore:
             return resolved if resolved is not None else value
         return value
 
+    def set_run_context(self, member_id: str, ticket_number: int) -> None:
+        """Set the current run context (member_id + ticket_number) for worker DB saves."""
+        with self._lock:
+            self._run_context = {"member_id": member_id, "ticket_number": ticket_number}
+
+    def get_run_context(self) -> Optional[dict]:
+        """Get the current run context. Returns None if not set."""
+        with self._lock:
+            return self._run_context
+
     def clear(self):
         """
         Clear all stored summaries.
@@ -228,6 +241,7 @@ class SummaryStore:
         """
         with self._lock:
             self._store.clear()
+            self._run_context = None  # Reset run context on clear
 
     def size(self) -> int:
         """

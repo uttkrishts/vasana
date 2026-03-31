@@ -4,7 +4,8 @@ Service for event-based user validation and assessment checks.
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List
+from functools import lru_cache
+from typing import Any, Dict, List, Optional
 
 import psycopg2
 
@@ -269,6 +270,7 @@ class UserService:
         }
 
 
+@lru_cache
 def get_user_service(schema: str = None) -> UserService:
     """
     Get an instance of the UserService.

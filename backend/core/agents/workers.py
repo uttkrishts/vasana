@@ -4,25 +4,90 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 from functools import partial
 from typing import Any, Dict, List
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
 from openai import OpenAI
 
 from backend.config.settings import settings
 from backend.core.agents.models import AssessmentItem, WorkerBatchArgs
-from backend.core.agents.summary_store import get_summary_store
+from backend.core.agents.summary_store import SummaryStore, get_summary_store
+from backend.core.llm import get_llm
 from backend.core.prompts import PROMPTS
 from backend.core.utils.parallel import run_parallel
 
 logger = logging.getLogger(__name__)
 
 
+def _save_worker_results_bg(worker_type: str, results: list) -> None:
+    """
+    Fire-and-forget: persists worker results to the DB in a background daemon thread.
+    Reads member_id / ticket_number from the SummaryStore run context set by the
+    orchestrator before each run.
+    """
+
+    def _save():
+        try:
+            # Lazy import to avoid circular deps at module load time
+            from backend.core.services.database_service import db_integration_service
+
+            ctx = get_summary_store().get_run_context()
+            if not ctx:
+                logger.warning(
+                    f"No run context found for {worker_type} — skipping DB save."
+                )
+                return
+
+            db_integration_service.save_worker_analyses(
+                member_id=ctx["member_id"],
+                ticket_number=ctx["ticket_number"],
+                worker_type=worker_type,
+                results=results,
+            )
+        except Exception as e:
+            logger.error(f"Background save failed for {worker_type}: {e}")
+
+    t = threading.Thread(target=_save, daemon=True, name=f"db-save-{worker_type}")
+    t.start()
+
+
+def _extract_lab_doc_metadata(
+    items: List[AssessmentItem],
+    store: SummaryStore,
+) -> List[Dict[str, Any]]:
+    """Extract lab document metadata from assessment items.
+
+    Resolves payload references and returns a flat list of
+    ``{file_name, content_ref, file_path}`` dicts suitable for
+    ``process_lab_documents``.
+    """
+    all_lab_docs: List[Dict[str, Any]] = []
+    for item in items:
+        try:
+            resolved_payload = store.resolve(item.payload)
+            lab_documents = (
+                resolved_payload if isinstance(resolved_payload, list) else []
+            )
+            for doc in lab_documents:
+                all_lab_docs.append(
+                    {
+                        "file_name": doc.get("file_name"),
+                        "content_ref": doc.get("content_ref"),
+                        "file_path": doc.get("file_path"),
+                    }
+                )
+        except Exception as e:
+            logger.error(
+                f"Error extracting lab doc metadata for {item.assessment_name}: {e}"
+            )
+    return all_lab_docs
+
+
 def run_worker_analysis_sync(
-    model: ChatOpenAI,
+    model,
     prompt: str,
     item: AssessmentItem,
 ) -> Dict[str, Any]:
@@ -56,24 +121,15 @@ def run_worker_analysis_sync(
         }
 
 
-def generate_doc_hash(doc: dict) -> str:
+def _generate_doc_hash(doc: dict) -> str:
+    """
+    Generate a short hash for a document based on its metadata for deduplication.
+    Uses file_name, ticket_number, and date to create a unique identifier.
+    """
     raw = (
         f"{doc.get('file_name','')}|{doc.get('ticket_number','')}|{doc.get('date','')}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
-
-
-def find_openai_file_by_hash(client: OpenAI, short_hash: str) -> str | None:
-    """
-    Search OpenAI uploaded files for a filename containing our hash.
-    """
-    files = client.files.list()
-
-    for f in files.data:
-        if short_hash in f.filename:
-            return f.id
-
-    return None
 
 
 def process_lab_documents(
@@ -84,90 +140,104 @@ def process_lab_documents(
     return_metadata: bool = True,
 ):
     """
-    Generalized processor that handles:
-      - Single lab doc analysis
-      - Summary analysis
-      - Multi-doc historical analysis
+    Process lab report documents by uploading to OpenAI, creating an assistant, and extracting insights.
+    Args:
+        docs: List of lab report documents with metadata and content references
+        prompt_instructions: Instructions to guide the assistant's analysis
+        openai_model: OpenAI model to use for analysis
+        temperature: Temperature setting for the assistant
+        return_metadata: Whether to include file metadata in the output (for debugging)
+    Returns:
+        Analysis results with optional metadata
     """
-
     import io
 
-    logger.warning("Processing lab documents...")
+    logger.info("Starting lab document processing")
     store = get_summary_store()
     client = OpenAI(api_key=settings.openai.api_key)
 
-    # ---------------------------
-    # 1. Upload PDF(s)
-    # ---------------------------
-    uploads = []
-    multiple = len(docs) > 1
+    # Build a lookup of already-uploaded files (hash → file_id)
+    logger.info("[Step 1/4] Checking existing OpenAI files for reuse...")
+    existing_files = {f.filename: f.id for f in client.files.list().data}
+    logger.info(f"Found {len(existing_files)} existing file(s) in OpenAI")
 
-    for doc in docs:
+    # 2. Upload or reuse PDFs
+    logger.info(f"[Step 2/4] Preparing {len(docs)} PDF file(s)...")
+    uploads = []
+    for i, doc in enumerate(docs, 1):
+        file_name = doc.get("file_name", "unknown")
+        logger.info(f"Processing document {i}/{len(docs)}: {file_name}")
+
         try:
             content_ref = doc.get("content_ref")
             if not content_ref:
-                logger.warning(f"No content_ref for document: {doc.get('file_name')}")
+                logger.warning(f"⚠️ Skipping '{file_name}' — no content_ref provided")
                 continue
 
             pdf_content = store.resolve(content_ref)
             if not pdf_content or not isinstance(pdf_content, bytes):
-                logger.warning(f"Could not resolve PDF content for ref: {content_ref}")
+                logger.warning(
+                    f"⚠️ Skipping '{file_name}' — could not resolve PDF content"
+                )
                 continue
 
-            # Generate short metadata hash
-            short_hash = generate_doc_hash(doc)
+            short_hash = _generate_doc_hash(doc)
+            hashed_name = f"{short_hash}__{file_name}"
 
-            # 🔍 Check OpenAI files
-            existing_file_id = find_openai_file_by_hash(client, short_hash)
+            # Check if already uploaded
+            if hashed_name in existing_files:
+                file_id = existing_files[hashed_name]
+                logger.info(f"♻️ Reusing existing file '{hashed_name}' — {file_id}")
+            else:
+                pdf_file = io.BytesIO(pdf_content)
+                pdf_file.name = hashed_name
 
-            if existing_file_id:
+                file_id = client.files.create(file=pdf_file, purpose="assistants").id
                 logger.info(
-                    f"✅ Reusing OpenAI file for {doc.get('file_name')} "
-                    f"(hash={short_hash})"
+                    f"⬆️ Uploaded '{hashed_name}' ({len(pdf_content)} bytes) — {file_id}"
                 )
-
-                uploads.append(
-                    {
-                        "file_id": existing_file_id,
-                        "filename": doc.get("file_name"),
-                        "ticket": doc.get("ticket_number"),
-                        "date": doc.get("date"),
-                    }
-                )
-                continue
-
-            # ⬆️ Upload new file (hash embedded in filename)
-            original_name = doc.get("file_name", "lab_report.pdf")
-            filename = f"{short_hash}__{original_name}"
-
-            logger.info(f"⬆️ Uploading lab report to OpenAI: {filename}")
-
-            pdf_file = io.BytesIO(pdf_content)
-            pdf_file.name = filename
-
-            file_resp = client.files.create(
-                file=pdf_file,
-                purpose="assistants",
-            )
 
             uploads.append(
                 {
-                    "file_id": file_resp.id,
-                    "filename": original_name,
+                    "file_id": file_id,
+                    "filename": file_name,
                     "ticket": doc.get("ticket_number"),
                     "date": doc.get("date"),
                 }
             )
-
         except Exception as e:
-            logger.error(f"Failed to process {doc.get('file_name')}: {e}")
+            logger.error(f"❌ Failed to process '{file_name}': {e}")
+
+    logger.info(f"Summary: {len(uploads)}/{len(docs)} files ready")
 
     if not uploads:
+        logger.error("No documents available for analysis.")
         return "No documents available for analysis."
 
-    # ---------------------------
-    # 2. Create assistant
-    # ---------------------------
+    # 3. Build user prompt
+    logger.info("[Step 3/4] Building user prompt...")
+    prefix = "**If the report contains patient age and/or gender, extract the details same as report.**\n\n"
+    multiple = len(uploads) > 1
+
+    if multiple:
+        logger.info(f"  Mode: Multi-document ({len(uploads)} files)")
+        file_list = "\n".join(
+            f"- {u['filename']} (Ticket {u['ticket']}, Date: {u['date']})"
+            for u in uploads
+        )
+        user_prompt = (
+            f"{prefix}Use the available lab reports to analyze historical trends:\n\n"
+            f"{file_list}\n\nProvide a clear longitudinal clinical summary."
+        )
+    else:
+        logger.info(f"  Mode: Single-document — {uploads[0]['filename']}")
+        user_prompt = (
+            f"{prefix}Use the available lab report {uploads[0]['filename']} "
+            f"and provide a clear clinical interpretation."
+        )
+
+    # 4. Create assistant, attach files to message & run
+    logger.info("[Step 4/4] Creating assistant and running analysis...")
     assistant = client.beta.assistants.create(
         name="Lab Report Processor",
         instructions=prompt_instructions,
@@ -176,88 +246,65 @@ def process_lab_documents(
         temperature=temperature,
     )
 
-    # ---------------------------
-    # 3. Create thread + message
-    # ---------------------------
-    thread = client.beta.threads.create()
+    try:
+        thread = client.beta.threads.create()
 
-    if multiple:
-        logger.warning("Multiple document analysis enabled.")
-        # Multiple = historical or many-doc analysis
-        file_list = "\n".join(
-            f"- {u['filename']} (Ticket {u['ticket']}, Date: {u['date']})"
-            for u in uploads
-        )
-        user_prompt = (
-            f"Analyze these lab reports for historical trends:\n\n"
-            f"{file_list}\n\n"
-            f"Provide a detailed longitudinal trend analysis."
-        )
+        # Attach files directly — no persistent vector store needed
         attachments = [
             {"file_id": u["file_id"], "tools": [{"type": "file_search"}]}
             for u in uploads
         ]
-    else:
-        logger.warning("Single document analysis enabled.")
-        # Single-doc analysis
-        u = uploads[0]
-        user_prompt = (
-            f"Please analyze the laboratory report {u['filename']} "
-            f"and provide a clear clinical interpretation."
+
+        client.beta.threads.messages.create(
+            thread_id=thread.id,
+            role="user",
+            content=user_prompt,
+            attachments=attachments,
         )
-        attachments = [{"file_id": u["file_id"], "tools": [{"type": "file_search"}]}]
+        logger.info(f"  ✅ Message sent with {len(attachments)} attachment(s)")
 
-    client.beta.threads.messages.create(
-        thread_id=thread.id,
-        role="user",
-        content=user_prompt,
-        attachments=attachments,
-    )
+        run = client.beta.threads.runs.create_and_poll(
+            thread_id=thread.id, assistant_id=assistant.id
+        )
 
-    # ---------------------------
-    # 4. Run assistant
-    # ---------------------------
-    run = client.beta.threads.runs.create_and_poll(
-        thread_id=thread.id, assistant_id=assistant.id
-    )
+        if run.status != "completed":
+            logger.error(f"  ❌ Run failed: {run.status}")
+            return f"Run failed: {run.status}"
 
-    if run.status != "completed":
-        return f"Run failed: {run.status}"
+        # Extract result
+        logger.info("  Extracting response...")
+        messages = client.beta.threads.messages.list(
+            thread_id=thread.id, order="desc", limit=1
+        )
+        output = "".join(
+            block.text.value
+            for msg in messages.data
+            if msg.role == "assistant"
+            for block in msg.content
+            if hasattr(block, "text")
+        )
 
-    # ---------------------------
-    # 5. Extract result
-    # ---------------------------
-    messages = client.beta.threads.messages.list(
-        thread_id=thread.id,
-        order="desc",
-        limit=1,
-    )
+    except Exception as e:
+        logger.error(f"  ❌ Assistant run failed: {e}")
+        return "Run execution failed."
+    finally:
+        try:
+            client.beta.assistants.delete(assistant.id)
+            logger.info(f"  🗑️ Assistant cleaned up")
+        except Exception:
+            logger.warning(f"  ⚠️ Failed to delete assistant {assistant.id}")
 
-    output = ""
-    for msg in messages.data:
-        if msg.role == "assistant":
-            for block in msg.content:
-                if hasattr(block, "text"):
-                    output += block.text.value
+    logger.info("✅ Lab document processing completed")
 
-    # cleanup
-    try:
-        client.beta.assistants.delete(assistant.id)
-    except:
-        pass
-
-    return (
-        {
-            "output": output,
-            "files": uploads,
-        }
-        if return_metadata
-        else output
-    )
+    return {
+        "assessment_type": "Labs",
+        "assessment_name": "Lab Reports",
+        "output": output,
+    }
 
 
 async def run_worker_analysis(
-    model: ChatOpenAI,
+    model,
     prompt: str,
     item: AssessmentItem,
 ) -> Dict[str, Any]:
@@ -283,13 +330,7 @@ async def run_worker_analysis(
 
 def create_worker_tool(worker_type: str) -> Any:
     """Create a worker tool for a specific type."""
-    worker_model = ChatOpenAI(
-        api_key=settings.openai.api_key,
-        model=settings.openai.model_worker,
-        temperature=settings.openai.temperature_worker,
-        timeout=settings.openai.timeout,
-        max_retries=settings.openai.max_retries,
-    )
+    worker_model = get_llm("worker")
 
     prompt_map = {
         "wellness": PROMPTS["wellness_worker"],
@@ -328,6 +369,9 @@ def create_worker_tool(worker_type: str) -> Any:
 
             results = await asyncio.gather(*[guarded_run(it) for it in filtered])
 
+            # 🔖 Persist results to DB immediately in a background thread
+            _save_worker_results_bg(worker_type, list(results))
+
             # Store results in summary store and return reference
             ref_id = store.store(results, prefix=f"{worker_type}_report")
             return ref_id
@@ -357,38 +401,8 @@ def create_lab_report_worker() -> Any:
 
         results = []
 
-        # Collect all documents from all items
-        all_lab_docs = []
-        for item in filtered:
-            try:
-                # Resolve payload reference if it's a store ref
-                resolved_payload = store.resolve(item.payload)
-                # Get lab documents from payload
-                lab_documents = (
-                    resolved_payload if isinstance(resolved_payload, list) else []
-                )
-                # Add document info with clients (only metadata, not binary content)
-                for doc in lab_documents:
-                    # Filter out any binary content fields, keep only metadata
-                    doc_metadata = {
-                        "file_name": doc.get("file_name"),
-                        "content_ref": doc.get("content_ref"),
-                        "file_path": doc.get("file_path"),
-                    }
-                    all_lab_docs.append(doc_metadata)
-
-            except Exception as e:
-                logger.error(
-                    f"Error processing lab assessment {item.assessment_name}: {str(e)}"
-                )
-                results.append(
-                    {
-                        "assessment_type": "labs",
-                        "assessment_name": item.assessment_name,
-                        "output": f"Error processing lab assessment: {str(e)}",
-                        "error": str(e),
-                    }
-                )
+        # Collect all documents from all items using shared helper
+        all_lab_docs = _extract_lab_doc_metadata(filtered, store)
 
         # Process all lab documents in parallel
         if all_lab_docs:
@@ -412,6 +426,10 @@ def create_lab_report_worker() -> Any:
 
             # Filter out None results and add to results
             results.extend([r for r in parallel_results if r is not None])
+
+        # 🔖 Persist results to DB immediately in a background thread
+        if results:
+            _save_worker_results_bg("labs", results)
 
         # Store results in summary store and return reference
         if results:
@@ -464,13 +482,7 @@ def create_plan_expert_tool() -> Any:
             except (json.JSONDecodeError, TypeError):
                 resolved_reports = assessment_reports
 
-        model = ChatOpenAI(
-            api_key=settings.openai.api_key,
-            model=settings.openai.model_worker,
-            temperature=0.3,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        model = get_llm("worker", temperature=0.3)
 
         messages = [
             SystemMessage(content=PROMPTS["plan_expert"]),
@@ -503,13 +515,7 @@ def create_nutrition_expert_tool() -> Any:
         # Resolve reference if provided
         resolved_summary = store.resolve(clinical_summary)
 
-        model = ChatOpenAI(
-            api_key=settings.openai.api_key,
-            model=settings.openai.model_worker,
-            temperature=0.3,
-            timeout=settings.openai.timeout,
-            max_retries=settings.openai.max_retries,
-        )
+        model = get_llm("worker", temperature=0.3)
 
         messages = [
             SystemMessage(content=PROMPTS["nutrition_expert"]),
@@ -532,13 +538,7 @@ def create_parallel_batch_worker() -> Any:
     Create a parallel batch worker that processes all assessments concurrently.
     This significantly speeds up summary generation for single tickets.
     """
-    worker_model = ChatOpenAI(
-        api_key=settings.openai.api_key,
-        model=settings.openai.model_worker,
-        temperature=settings.openai.temperature_worker,
-        timeout=settings.openai.timeout,
-        max_retries=settings.openai.max_retries,
-    )
+    worker_model = get_llm("worker")
 
     @tool(args_schema=WorkerBatchArgs)
     def parallel_assessment_batch_worker(items: List[AssessmentItem]) -> str:
@@ -587,24 +587,10 @@ def create_parallel_batch_worker() -> Any:
         # Process lab reports in parallel (already implemented)
         if lab_items:
             logger.info(f"Processing {len(lab_items)} lab reports...")
-            # Get lab documents from payload (resolve refs first)
-            all_lab_docs = []
-            for item in lab_items:
-                resolved_payload = store.resolve(item.payload)
-                lab_documents = (
-                    resolved_payload if isinstance(resolved_payload, list) else []
-                )
-                for doc in lab_documents:
-                    # Only pass metadata, not binary content (content is retrieved via content_ref)
-                    doc_metadata = {
-                        "file_name": doc.get("file_name"),
-                        "content_ref": doc.get("content_ref"),
-                        "file_path": doc.get("file_path"),
-                    }
-                    all_lab_docs.append(doc_metadata)
+            # Get lab documents from payload using shared helper
+            all_lab_docs = _extract_lab_doc_metadata(lab_items, store)
 
             if all_lab_docs:
-
                 worker_fn = partial(
                     process_lab_documents,
                     prompt_instructions=PROMPTS["lab_report_worker"],
@@ -624,10 +610,13 @@ def create_parallel_batch_worker() -> Any:
                     results.extend(
                         [x for x in r if not isinstance(x, Exception) and x is not None]
                     )
-
         logger.info(
             f"✅ Parallel processing complete: {len(results)} assessments analyzed"
         )
+
+        # 🔖 Persist results to DB immediately in a background thread
+        if results:
+            _save_worker_results_bg("parallel_batch", results)
 
         # Store in summary store
         if results:

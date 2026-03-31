@@ -4,6 +4,7 @@ Handles downloading and uploading files to S3 buckets.
 """
 
 import logging
+from functools import lru_cache
 from typing import Optional
 
 import boto3
@@ -139,10 +140,7 @@ class S3Service:
             return False
 
 
-# Singleton instance
-_s3_service_instance: Optional[S3Service] = None
-
-
+@lru_cache(maxsize=1)
 def get_s3_service() -> S3Service:
     """
     Get or create the singleton S3Service instance.
@@ -150,7 +148,4 @@ def get_s3_service() -> S3Service:
     Returns:
         S3Service instance
     """
-    global _s3_service_instance
-    if _s3_service_instance is None:
-        _s3_service_instance = S3Service()
-    return _s3_service_instance
+    return S3Service()

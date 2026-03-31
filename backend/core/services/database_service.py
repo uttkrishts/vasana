@@ -1,14 +1,13 @@
 """Database service layer for the Health Summary System."""
 
-import hashlib
 import logging
 import time
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.core.database import (
     assessment_analysis_repo,
     chat_repo,
+    expert_worker_analysis_repo,
     historical_analysis_repo,
     summary_repo,
 )
@@ -16,9 +15,11 @@ from backend.core.database.models import (
     AssessmentAnalysis,
     ChatConversation,
     ChatMessage,
+    ExpertWorkerAnalysis,
     HistoricalAnalysis,
     Summary,
 )
+from backend.core.utils.hashing import hash_source_data
 from backend.core.utils.serialization import serialize_for_json
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ class SummaryService:
             if source_data:
                 # Serialize datetime objects for JSON storage
                 serialized_source_data = serialize_for_json(source_data)
-                source_hash = hashlib.sha256(str(source_data).encode()).hexdigest()
+                source_hash = hash_source_data(source_data)
 
             return self.repo.upsert_summary(
                 member_id=member_id,
@@ -113,27 +114,6 @@ class SummaryService:
         except Exception as e:
             logger.error(f"Error updating summary {summary_id} status to {status}: {e}")
             raise
-
-    def is_summary_cached(
-        self, member_id: str, ticket_number: int, source_data: Dict[str, Any]
-    ) -> bool:
-        """Check if a summary exists and is up-to-date based on source data hash."""
-        try:
-            existing_summary = self.get_summary(member_id, ticket_number)
-            if not existing_summary:
-                return False
-
-            # Check if source data matches
-            if source_data:
-                source_hash = hashlib.sha256(str(source_data).encode()).hexdigest()
-                return existing_summary.source_data_hash == source_hash
-
-            return True
-        except Exception as e:
-            logger.error(
-                f"Error checking summary cache for member {member_id}, ticket {ticket_number}: {e}"
-            )
-            return False
 
 
 class HistoricalAnalysisService:
@@ -227,6 +207,72 @@ class HistoricalAnalysisService:
             raise
 
 
+class ExpertWorkerAnalysisService:
+    """Service for expert worker analysis database operations."""
+
+    def __init__(self):
+        self.repo = expert_worker_analysis_repo
+
+    def save_worker_analyses(
+        self,
+        member_id: str,
+        ticket_number: int,
+        worker_type: str,
+        results: List[Dict[str, Any]],
+    ) -> List[ExpertWorkerAnalysis]:
+        """
+        Bulk-insert rows for a worker's results.
+        summary_id is NOT set yet — it will be backfilled later.
+        """
+        if not results:
+            return []
+        records = [
+            {
+                "member_id": member_id,
+                "ticket_number": ticket_number,
+                "worker_type": worker_type,
+                "assessment_type": r.get("assessment_type", ""),
+                "assessment_name": r.get("assessment_name", ""),
+                "analysis_text": str(r.get("output", "")),
+            }
+            for r in results
+            if isinstance(r, dict) and not r.get("error")
+        ]
+        try:
+            return self.repo.bulk_create(records)
+        except Exception as e:
+            logger.error(
+                f"Error saving worker analyses for {worker_type} "
+                f"(member={member_id}, ticket={ticket_number}): {e}"
+            )
+            return []
+
+    def link_to_summary(
+        self, member_id: str, ticket_number: int, summary_id: int
+    ) -> int:
+        """Backfill summary_id FK for all rows matching member + ticket."""
+        try:
+            updated = self.repo.link_to_summary(member_id, ticket_number, summary_id)
+            logger.info(
+                f"Linked {updated} expert worker analyses to summary {summary_id} "
+                f"(member={member_id}, ticket={ticket_number})"
+            )
+            return updated
+        except Exception as e:
+            logger.error(f"Error linking worker analyses to summary {summary_id}: {e}")
+            return 0
+
+    def get_by_summary(self, summary_id: int) -> List[ExpertWorkerAnalysis]:
+        """Retrieve all worker analyses linked to a summary."""
+        try:
+            return self.repo.get_by_summary(summary_id)
+        except Exception as e:
+            logger.error(
+                f"Error retrieving worker analyses for summary {summary_id}: {e}"
+            )
+            return []
+
+
 class ChatService:
     """Service for chat-related database operations."""
 
@@ -234,45 +280,64 @@ class ChatService:
         self.repo = chat_repo
         from openai import OpenAI
 
-        self.llm = OpenAI()
+        from backend.config.settings import settings
+
+        self.llm = OpenAI(
+            api_key=settings.openai.api_key,
+            timeout=settings.openai.timeout,
+            max_retries=settings.openai.max_retries,
+        )
+        self._model = settings.openai.model_supervisor
 
     def generate_title_if_missing(self, conversation_id: int):
-        conversation = self.repo.get_by_id(conversation_id)
+        """Generate a conversation title from user messages if one doesn't exist.
 
-        # Already has a title → done
-        if conversation.conversation_title:
+        This is best-effort — failures are logged but never propagated,
+        since a missing title should never block the chat response.
+        """
+        try:
+            conversation = self.repo.get_by_id(conversation_id)
+
+            # Already has a title → done
+            if conversation.conversation_title:
+                return conversation
+
+            # Fetch last few messages (you only need user messages)
+            messages = self.repo.get_conversation_messages(conversation_id)
+            user_messages = [m.content for m in messages if m.role == "user"]
+
+            # Need minimum 2–3 messages
+            if len(user_messages) < 2:
+                return conversation
+
+            # --- Generate title from OpenAI ---
+            prompt = (
+                "Generate a short (3–6 words) meaningful conversation title.\n"
+                "Rules:\n"
+                "- Do NOT include greetings.\n"
+                "- Do NOT reveal filenames.\n"
+                "- Do NOT include dates.\n"
+                "- Output ONLY the title.\n\n"
+                "User messages:\n" + "\n".join(user_messages)
+            )
+
+            result = self.llm.chat.completions.create(
+                model=self._model,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            title = result.choices[0].message.content.strip()
+
+            # Save title
+            self.repo.update(conversation.id, conversation_title=title)
+            logger.info(f"Generated title for conversation {conversation_id}: {title}")
+            conversation.conversation_title = title
             return conversation
 
-        # Fetch last few messages (you only need user messages)
-        messages = self.repo.get_conversation_messages(conversation_id)
-        user_messages = [m.content for m in messages if m.role == "user"]
-
-        # Need minimum 2–3 messages
-        if len(user_messages) < 2:
-            return conversation
-
-        # --- Generate title from OpenAI ---
-        prompt = (
-            "Generate a short (3–6 words) meaningful conversation title.\n"
-            "Rules:\n"
-            "- Do NOT include greetings.\n"
-            "- Do NOT reveal filenames.\n"
-            "- Do NOT include dates.\n"
-            "- Output ONLY the title.\n\n"
-            "User messages:\n" + "\n".join(user_messages)
-        )
-
-        result = self.llm.chat.completions.create(
-            model="gpt-5.1",
-            messages=[{"role": "user", "content": prompt}],
-        )
-        title = result.choices[0].message.content.strip()
-
-        # Save title
-        self.repo.update(conversation.id, conversation_title=title)
-        logger.info(f"Generated title for conversation {conversation_id}: {title}")
-        conversation.conversation_title = title
-        return conversation
+        except Exception:
+            logger.exception(
+                f"Failed to generate title for conversation {conversation_id} — skipping"
+            )
+            return None
 
     def get_or_create_conversation(
         self,
@@ -367,6 +432,7 @@ class DatabaseIntegrationService:
         self.summary_service = SummaryService()
         self.historical_service = HistoricalAnalysisService()
         self.chat_service = ChatService()
+        self.expert_worker_service = ExpertWorkerAnalysisService()
 
     def store_summary_result(
         self,
@@ -448,89 +514,39 @@ class DatabaseIntegrationService:
             )
             raise
 
-    def get_member_data_summary(self, member_id: str) -> Dict[str, Any]:
-        """Get a comprehensive summary of all data for a member."""
+    def save_worker_analyses(
+        self,
+        member_id: str,
+        ticket_number: int,
+        worker_type: str,
+        results: List[Dict[str, Any]],
+    ) -> None:
+        """Save expert worker analysis results immediately (called from worker background threads)."""
         try:
-            member = self.member_service.get_member(member_id)
-            if not member:
-                return {"error": f"Member {member_id} not found"}
-
-            summaries = self.summary_service.get_member_summaries(member_id, limit=10)
-            latest_summary = self.summary_service.get_latest_summary(member_id)
-            analyses = self.historical_service.get_member_analyses(member_id, limit=5)
-            latest_analysis = self.historical_service.get_latest_analysis(member_id)
-            conversations = self.chat_service.get_member_conversations(
-                member_id, limit=5
+            saved = self.expert_worker_service.save_worker_analyses(
+                member_id=member_id,
+                ticket_number=ticket_number,
+                worker_type=worker_type,
+                results=results,
             )
-
-            return {
-                "member": {
-                    "member_id": member.member_id,
-                    "name": member.name,
-                    "email": member.email,
-                    "created_at": (
-                        member.created_at.isoformat() if member.created_at else None
-                    ),
-                    "is_active": member.is_active,
-                },
-                "summaries": {
-                    "total_count": len(summaries),
-                    "latest": {
-                        "ticket_number": (
-                            latest_summary.ticket_number if latest_summary else None
-                        ),
-                        "created_at": (
-                            latest_summary.created_at.isoformat()
-                            if latest_summary and latest_summary.created_at
-                            else None
-                        ),
-                        "status": (
-                            latest_summary.processing_status if latest_summary else None
-                        ),
-                    },
-                    "recent": [
-                        {
-                            "ticket_number": s.ticket_number,
-                            "created_at": (
-                                s.created_at.isoformat() if s.created_at else None
-                            ),
-                            "status": s.processing_status,
-                        }
-                        for s in summaries[:5]
-                    ],
-                },
-                "historical_analyses": {
-                    "total_count": len(analyses),
-                    "latest": {
-                        "tickets_analyzed": (
-                            len(latest_analysis.tickets_analyzed)
-                            if latest_analysis
-                            else 0
-                        ),
-                        "created_at": (
-                            latest_analysis.created_at.isoformat()
-                            if latest_analysis and latest_analysis.created_at
-                            else None
-                        ),
-                        "status": (
-                            latest_analysis.processing_status
-                            if latest_analysis
-                            else None
-                        ),
-                    },
-                },
-                "conversations": {
-                    "total_count": len(conversations),
-                    "active_count": len([c for c in conversations if c.is_active]),
-                },
-            }
+            logger.info(
+                f"✅ Saved {len(saved)} {worker_type} analyses "
+                f"(member={member_id}, ticket={ticket_number})"
+            )
         except Exception as e:
-            logger.error(f"Error getting member data summary for {member_id}: {e}")
-            raise
+            logger.error(f"Failed to save {worker_type} worker analyses: {e}")
+
+    def link_worker_analyses_to_summary(
+        self, member_id: str, ticket_number: int, summary_id: int
+    ) -> None:
+        """Backfill summary_id on all expert worker analyses for this member+ticket."""
+        try:
+            self.expert_worker_service.link_to_summary(
+                member_id, ticket_number, summary_id
+            )
+        except Exception as e:
+            logger.error(f"Failed to link worker analyses to summary {summary_id}: {e}")
 
 
-# Global service instances
+# Global service instance
 db_integration_service = DatabaseIntegrationService()
-summary_service = SummaryService()
-historical_analysis_service = HistoricalAnalysisService()
-chat_service = ChatService()
