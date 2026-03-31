@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from functools import lru_cache
 from typing import Any
 
 from langgraph.graph.state import CompiledStateGraph
@@ -239,13 +240,7 @@ class HealthSummaryOrchestrator:
         }
 
 
-# Singleton instance
-_orchestrator = None
-
-
+@lru_cache(maxsize=1)
 def get_orchestrator() -> HealthSummaryOrchestrator:
     """Get the global orchestrator instance."""
-    global _orchestrator
-    if _orchestrator is None:
-        _orchestrator = HealthSummaryOrchestrator()
-    return _orchestrator
+    return HealthSummaryOrchestrator()

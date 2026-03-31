@@ -4,7 +4,8 @@ import logging
 from typing import Any, Iterator
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+
+from backend.core.llm import get_llm
 
 logger = logging.getLogger(__name__)
 
@@ -123,18 +124,14 @@ def extract_plan_field(assessment_items: Any) -> str | None:
 
 def summarize_plan(
     plan_text: str,
-    model_name: str = "gpt-4o-mini",
     temperature: float = 0,
-    max_tokens: int = 350,
 ) -> str:
     """
     Summarize the PLAN field into a formatted recommendation block.
 
     Args:
         plan_text:   Raw text from the PLAN field.
-        model_name:  LLM model to use for summarization.
         temperature: Sampling temperature.
-        max_tokens:  Maximum tokens in the response.
 
     Returns:
         Formatted markdown string with heading and bullet points,
@@ -147,9 +144,7 @@ def summarize_plan(
     logger.info("Summarizing PLAN field — input: %d chars", len(plan_text))
 
     try:
-        llm = ChatOpenAI(
-            model=model_name, temperature=temperature, max_tokens=max_tokens
-        )
+        llm = get_llm("worker", temperature=temperature)
         response = llm.invoke(
             [
                 SystemMessage(content=_PLAN_SUMMARIZER_PROMPT),

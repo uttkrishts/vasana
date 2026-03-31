@@ -28,6 +28,7 @@ def generate_summary_task(
 
     job = get_current_job()
     start_time = time.time()
+    latest_ticket = "unknown"
 
     try:
         update_job_progress(job, 5, "📋 Fetching user tickets...")

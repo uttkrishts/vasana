@@ -282,46 +282,62 @@ class ChatService:
 
         from backend.config.settings import settings
 
-        self.llm = OpenAI(api_key=settings.openai.api_key)
+        self.llm = OpenAI(
+            api_key=settings.openai.api_key,
+            timeout=settings.openai.timeout,
+            max_retries=settings.openai.max_retries,
+        )
         self._model = settings.openai.model_supervisor
 
     def generate_title_if_missing(self, conversation_id: int):
-        conversation = self.repo.get_by_id(conversation_id)
+        """Generate a conversation title from user messages if one doesn't exist.
 
-        # Already has a title → done
-        if conversation.conversation_title:
+        This is best-effort — failures are logged but never propagated,
+        since a missing title should never block the chat response.
+        """
+        try:
+            conversation = self.repo.get_by_id(conversation_id)
+
+            # Already has a title → done
+            if conversation.conversation_title:
+                return conversation
+
+            # Fetch last few messages (you only need user messages)
+            messages = self.repo.get_conversation_messages(conversation_id)
+            user_messages = [m.content for m in messages if m.role == "user"]
+
+            # Need minimum 2–3 messages
+            if len(user_messages) < 2:
+                return conversation
+
+            # --- Generate title from OpenAI ---
+            prompt = (
+                "Generate a short (3–6 words) meaningful conversation title.\n"
+                "Rules:\n"
+                "- Do NOT include greetings.\n"
+                "- Do NOT reveal filenames.\n"
+                "- Do NOT include dates.\n"
+                "- Output ONLY the title.\n\n"
+                "User messages:\n" + "\n".join(user_messages)
+            )
+
+            result = self.llm.chat.completions.create(
+                model=self._model,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            title = result.choices[0].message.content.strip()
+
+            # Save title
+            self.repo.update(conversation.id, conversation_title=title)
+            logger.info(f"Generated title for conversation {conversation_id}: {title}")
+            conversation.conversation_title = title
             return conversation
 
-        # Fetch last few messages (you only need user messages)
-        messages = self.repo.get_conversation_messages(conversation_id)
-        user_messages = [m.content for m in messages if m.role == "user"]
-
-        # Need minimum 2–3 messages
-        if len(user_messages) < 2:
-            return conversation
-
-        # --- Generate title from OpenAI ---
-        prompt = (
-            "Generate a short (3–6 words) meaningful conversation title.\n"
-            "Rules:\n"
-            "- Do NOT include greetings.\n"
-            "- Do NOT reveal filenames.\n"
-            "- Do NOT include dates.\n"
-            "- Output ONLY the title.\n\n"
-            "User messages:\n" + "\n".join(user_messages)
-        )
-
-        result = self.llm.chat.completions.create(
-            model=self._model,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        title = result.choices[0].message.content.strip()
-
-        # Save title
-        self.repo.update(conversation.id, conversation_title=title)
-        logger.info(f"Generated title for conversation {conversation_id}: {title}")
-        conversation.conversation_title = title
-        return conversation
+        except Exception:
+            logger.exception(
+                f"Failed to generate title for conversation {conversation_id} — skipping"
+            )
+            return None
 
     def get_or_create_conversation(
         self,

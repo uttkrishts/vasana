@@ -3,6 +3,7 @@
 import functools
 import json
 import logging
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 from langchain_community.callbacks import get_openai_callback
@@ -10,7 +11,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import StructuredTool, tool
 from langgraph.prebuilt import create_react_agent
 
-from backend.config.settings import settings
 from backend.core.agents.summary_store import get_summary_store
 from backend.core.data import fetch_ticket_data
 from backend.core.data.formatter import make_serializable
@@ -19,7 +19,6 @@ from backend.core.prompts import PROMPTS
 from backend.core.services import get_user_service
 
 logger = logging.getLogger(__name__)
-user_service = get_user_service()
 
 
 def inject_member_id(tool, **kwargs) -> StructuredTool:
@@ -56,7 +55,7 @@ def collect_ticket_data(member_id: int, fields: Optional[list[str]] = None) -> d
         }
     """
     try:
-        tickets = user_service.get_user_tickets(member_id)
+        tickets = get_user_service().get_user_tickets(member_id)
         ticket_numbers = [
             t.get("ticket_number") for t in tickets if t.get("ticket_number")
         ]
@@ -361,13 +360,7 @@ class HealthSummaryChatAgent:
             raise
 
 
-# Singleton instance
-_chat_agent = None
-
-
+@lru_cache(maxsize=1)
 def get_chat_agent() -> HealthSummaryChatAgent:
     """Get the global chat agent instance."""
-    global _chat_agent
-    if _chat_agent is None:
-        _chat_agent = HealthSummaryChatAgent()
-    return _chat_agent
+    return HealthSummaryChatAgent()

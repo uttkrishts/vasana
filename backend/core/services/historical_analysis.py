@@ -484,6 +484,50 @@ class HistoricalAnalysisService:
             # Handle other types (strings, numbers, etc.)
             return f"  {str(data)}"
 
+    def _generate_overall_analysis(
+        self, assessment_analyses: List[Dict[str, Any]]
+    ) -> tuple:
+        """
+        Generate overall historical analysis from assessment-specific analyses.
+        Args:
+            assessment_analyses: List of individual assessment analyses
+        Returns:
+            Tuple of (overall_analysis_text, usage_metadata)
+        """
+        # Get system prompt from templates
+        system_prompt = HISTORICAL_OVERALL_ANALYSIS_PROMPT
+
+        # Format assessment analyses
+        analyses_text = "\n\n".join(
+            [
+                f"### {analysis['assessment_name']} Analysis\n{analysis['analysis']}"
+                for analysis in assessment_analyses
+            ]
+        )
+
+        user_prompt = f"""Based on the following individual assessment analyses across multiple visits:
+
+{analyses_text}
+
+Please provide an integrated overall historical analysis that synthesizes these findings into a cohesive clinical picture."""
+
+        try:
+            messages = [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt),
+            ]
+
+            response = self.llm.invoke(messages)
+            usage = getattr(response, "usage_metadata", None)
+            return response.content, usage
+
+        except Exception as e:
+            logger.error(f"Error generating overall analysis: {e}")
+            return (
+                "Unable to generate overall historical analysis due to an error.",
+                None,
+            )
+
 
 # Convenience function
 @lru_cache(maxsize=1)

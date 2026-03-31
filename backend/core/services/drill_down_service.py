@@ -3,6 +3,7 @@
 import logging
 import re
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from typing import Any
 
 from backend.core.database.repositories import ExpertWorkerAnalysisRepository
@@ -83,14 +84,10 @@ SOURCE_PRIORITY: dict[str, int] = {
 
 MAX_SOURCES_DEFAULT = 3
 
-_repo = None
 
-
+@lru_cache(maxsize=1)
 def _get_repo() -> ExpertWorkerAnalysisRepository:
-    global _repo
-    if _repo is None:
-        _repo = ExpertWorkerAnalysisRepository()
-    return _repo
+    return ExpertWorkerAnalysisRepository()
 
 
 @dataclass

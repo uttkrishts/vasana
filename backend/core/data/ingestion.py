@@ -444,6 +444,17 @@ class DataIngestionPipeline:
         return None
 
 
+def _get_pipeline(schema: str = None) -> DataIngestionPipeline:
+    """Get or create a reusable DataIngestionPipeline instance.
+
+    The pipeline has instance-level caches for ticket context and user data
+    that only work if the same instance is reused across calls.
+    """
+    if not hasattr(_get_pipeline, "_instance") or _get_pipeline._instance is None:
+        _get_pipeline._instance = DataIngestionPipeline(schema=schema)
+    return _get_pipeline._instance
+
+
 def fetch_ticket_data(ticket_number: int, fields: Optional[List[str]] = None):
     """
     Convenience function to fetch all data for a ticket.
@@ -453,7 +464,7 @@ def fetch_ticket_data(ticket_number: int, fields: Optional[List[str]] = None):
     Returns:
         Dictionary containing ticket_number and requested field data.
     """
-    pipeline = DataIngestionPipeline()
+    pipeline = _get_pipeline()
     return pipeline.ingest_ticket_data(ticket_number, fields)
 
 
