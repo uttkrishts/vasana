@@ -4,12 +4,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 
-from backend.api.schemas import (
-    UserChatRequest,
-    UserChatResponse,
-    ValidateUserRequest,
-    ValidateUserResponse,
-)
+from backend.api.schema.chat import UserChatRequest, UserChatResponse
+from backend.api.schema.user import ValidateUserRequest, ValidateUserResponse
 from backend.core.chat import get_chat_agent
 from backend.core.services import get_user_service
 from backend.core.services.database_service import db_integration_service

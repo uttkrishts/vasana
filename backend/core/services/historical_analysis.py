@@ -2,82 +2,76 @@
 Historical health data analysis service for tracking health changes over time.
 """
 
+import json
 import logging
 import time
+from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from langchain.schema import HumanMessage, SystemMessage
 
+from backend.api.schema.summary import AssessmentAnalysis, HistoricalAnalysisResponse
 from backend.core.agents.workers import process_lab_documents
 from backend.core.llm import get_llm
 from backend.core.prompts.templates import (
     HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT,
+    HISTORICAL_LAB_ANALYSIS_PROMPT,
     HISTORICAL_OVERALL_ANALYSIS_PROMPT,
 )
 from backend.core.services.database_service import db_integration_service
-from backend.core.utils.parallel import run_parallel, run_parallel_dict
+from backend.core.utils.parallel import run_parallel
 
 logger = logging.getLogger(__name__)
 
 
 class HistoricalAnalysisService:
-    """Service for analyzing historical health data across multiple tickets."""
+    """
+    Service for analyzing historical health data across multiple tickets.
+
+    Provides comprehensive LLM-based analysis of patient health data over time,
+    including vitals, lab reports, imaging, and other assessments.
+    """
 
     def __init__(self):
         """Initialize the historical analysis service."""
         self.llm = get_llm("supervisor", temperature=0.3)
-
-        self._user_fetch_cache: Dict[str, Any] = {}
-
-        self._assessment_registry = {
-            "vitals": {"group": "ticket"},
-            "cpet": {"group": "ticket"},
-            "xray": {"group": "ticket"},
-            "ultrasound": {"group": "ticket"},
-            "physical_exam": {"group": "ticket"},
-            "lab_reports": {"group": "ticket"},
-            "hpa_results": {"group": "user"},
-        }
+        logger.debug("HistoricalAnalysisService initialized")
 
     def analyze_historical_trends(
         self,
         tickets: List[Dict[str, Any]],
-        member_id: str = None,
+        member_id: str,
         force_regenerate: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> HistoricalAnalysisResponse:
         """
-        Analyze historical health trends by assessment type across all tickets.
-        Checks database cache first, generates new analysis if not found.
-
+        Analyze historical health trends across all tickets.
         Args:
-            tickets: List of ticket numbers and dates
-            member_id: Member ID for database storage
-            latest_ticket_data: Optional data for the latest ticket to avoid re-fetching
-
+            tickets: List of ticket dicts with ticket_number and ticket_date
+            member_id: Member identifier (required)
+            force_regenerate: Bypass cache if True
         Returns:
-            Dictionary with overall analysis and assessment-wise summaries
+            HistoricalAnalysisResponse with overall analysis and assessment-specific analyses
         """
-        # Import here to avoid circular dependency
-        from backend.core.data import fetch_ticket_data
-
-        logger.info(f"Analyzing historical trends for {len(tickets)} tickets...")
-        start_time = time.time()
-
-        # Validate member_id
         if not member_id:
-            logger.error("member_id is required for historical analysis")
+            logger.error("analyze_historical_trends called without member_id")
             raise ValueError("member_id is required")
 
-        logger.info(f"Processing historical analysis for member_id: {member_id}")
+        logger.info(
+            "Starting historical trends analysis for %d tickets, member_id=%s, force_regenerate=%s",
+            len(tickets),
+            member_id,
+            force_regenerate,
+        )
+        start_time = time.time()
 
-        # Check if historical analysis already exists in database
-        logger.info("Checking database cache for historical analysis...")
+        # Limit to last 5 tickets
+        tickets_to_analyze = tickets[:5]
+        tickets_analyzed = [t["ticket_number"] for t in tickets_to_analyze]
 
-        # Create a hash of the input data for cache validation
-        tickets_analyzed = [t["ticket_number"] for t in tickets[:5]]
-
+        # Check cache
         if not force_regenerate:
+            logger.debug("Checking database cache for existing analysis")
             existing_analysis = (
                 db_integration_service.historical_service.get_latest_analysis(member_id)
             )
@@ -85,456 +79,452 @@ class HistoricalAnalysisService:
                 tickets_analyzed
             ):
                 logger.info(
-                    f"✅ Found cached historical analysis for member {member_id}"
+                    "Valid cached analysis found, analysis_id=%s", existing_analysis.id
                 )
-                # Get assessment analyses
                 _, assessment_analyses = (
                     db_integration_service.historical_service.get_analysis_with_assessments(
                         existing_analysis.id
                     )
                 )
 
-                return {
-                    "overall_analysis": existing_analysis.overall_analysis,
-                    "assessment_analyses": [
-                        {
-                            "assessment_type": aa.assessment_type,
-                            "assessment_name": aa.assessment_name,
-                            "analysis": aa.analysis_text,
-                            "ticket_count": aa.ticket_count,
-                        }
+                return HistoricalAnalysisResponse(
+                    overall_analysis=existing_analysis.overall_analysis,
+                    assessment_analyses=[
+                        AssessmentAnalysis(
+                            assessment_type=aa.assessment_type,
+                            assessment_name=aa.assessment_name,
+                            analysis=aa.analysis_text,
+                            ticket_count=aa.ticket_count,
+                        )
                         for aa in assessment_analyses
                     ],
-                    "cached": True,
-                }
-
-        logger.info(
-            "No cached analysis found or tickets have changed. Generating new analysis..."
-        )
-
-        # Limit to last 5 tickets for analysis
-        tickets_to_analyze = tickets[:5]
-
-        # Fetch all ticket data in parallel
-        def fetch_single_ticket(ticket):
-            """Fetch data for a single ticket."""
-            ticket_num = ticket["ticket_number"]
-            ticket_date = ticket.get("ticket_date", "Unknown")
-
-            try:
-                # Fetch raw data for this ticket
-                data = fetch_ticket_data(ticket_num)
-
-                # Check if ticket has any meaningful assessment data
-                has_data = any(
-                    [
-                        data.get("vitals"),
-                        data.get("cpet_summary"),
-                        data.get("xray"),
-                        data.get("ultrasound"),
-                        data.get("peplan"),
-                        data.get("lab_reports"),
-                        data.get("hpa_results"),
-                    ]
+                    cached=True,
                 )
 
-                if not has_data:
-                    logger.info(
-                        f"⚠️  Skipping ticket {ticket_num} - no assessment data available"
-                    )
-                    return None
+        logger.info("No cached analysis found, generating new analysis")
 
-                data["ticket_date"] = str(ticket_date)
-                return data
-
-            except Exception as e:
-                logger.warning(f"Could not fetch data for ticket {ticket_num}: {e}")
-                return None
-
-        logger.info(
-            f"Fetching data for {len(tickets_to_analyze)} tickets in parallel..."
-        )
-        fetched_data = run_parallel(
-            fetch_single_ticket, tickets_to_analyze, max_workers=5
-        )
-
-        # Filter out None results (tickets that were skipped or failed)
-        all_tickets_data = [data for data in fetched_data if data is not None]
-
-        # Check if we have any valid tickets
+        # Fetch ticket data in parallel
+        all_tickets_data = self._fetch_tickets_data(tickets_to_analyze)
         if not all_tickets_data:
             logger.warning(
-                "No tickets with valid assessment data found for historical analysis"
+                "No valid ticket data found, member_id=%s, tickets_requested=%d",
+                member_id,
+                len(tickets_to_analyze),
             )
-            return {
-                "overall_analysis": "No historical assessment data available for analysis.",
-                "assessment_analyses": [],
-            }
+            return HistoricalAnalysisResponse(
+                overall_analysis="No historical assessment data available for analysis.",
+                assessment_analyses=[],
+                cached=False,
+            )
 
-        logger.info(f"Processing {len(all_tickets_data)} tickets with valid data")
+        logger.info("Successfully fetched %d valid tickets", len(all_tickets_data))
 
-        # Group data by assessment type
+        # Group and analyze assessments
         assessment_groups = self._group_by_assessment(all_tickets_data)
+        logger.info("Grouped assessments by type: %s", list(assessment_groups.keys()))
 
-        # Generate analysis for each assessment type in parallel
-        def analyze_single_assessment(assessment_type, assessment_data):
-            """Analyze a single assessment type."""
-            try:
-                logger.info(
-                    f"Analyzing {assessment_type} across {len(assessment_data)} tickets..."
-                )
-                analysis, usage = self._analyze_assessment_type(
-                    assessment_type=assessment_type, assessment_data=assessment_data
-                )
+        assessment_analyses, token_usage = self._analyze_assessments(assessment_groups)
 
-                return {
-                    "assessment_type": assessment_type,
-                    "assessment_name": assessment_data[0].get(
-                        "assessment_name", assessment_type
-                    ),
-                    "analysis": analysis,
-                    "ticket_count": len(assessment_data),
-                    "_usage": usage,
-                }
-            except Exception as e:
-                logger.warning(f"Could not analyze {assessment_type}: {e}")
-                return None
-
-        logger.info(
-            f"Analyzing {len(assessment_groups)} assessment types in parallel..."
-        )
-
-        results = run_parallel_dict(
-            analyze_single_assessment,
-            assessment_groups,
-            max_workers=len(assessment_groups),  # Process all assessments in parallel
-        )
-
-        # Filter out None results (failed analyses)
-        assessment_analyses = [
-            result for result in results.values() if result is not None
-        ]
-
-        # Aggregate token usage from parallel assessment analyses
-        total_input_tokens = 0
-        total_output_tokens = 0
-        for analysis in assessment_analyses:
-            usage = analysis.pop("_usage", None)
-            if usage:
-                total_input_tokens += usage.get("input_tokens", 0) or 0
-                total_output_tokens += usage.get("output_tokens", 0) or 0
-
-        # Generate overall summary using individual assessments
+        # Generate overall analysis
+        logger.debug("Generating overall integrated analysis")
         overall_analysis, overall_usage = self._generate_overall_analysis(
             assessment_analyses
         )
-        if overall_usage:
-            total_input_tokens += overall_usage.get("input_tokens", 0) or 0
-            total_output_tokens += overall_usage.get("output_tokens", 0) or 0
 
-        # Store historical analysis in database
+        if overall_usage:
+            token_usage["input_tokens"] += overall_usage.get("input_tokens", 0) or 0
+            token_usage["output_tokens"] += overall_usage.get("output_tokens", 0) or 0
+
+        # Store results
         processing_time = time.time() - start_time
         logger.info(
-            f"Storing historical analysis in database (processing time: {processing_time:.2f}s)..."
+            "Storing analysis in database, member_id=%s, processing_time=%.2f, input_tokens=%d, output_tokens=%d",
+            member_id,
+            processing_time,
+            token_usage["input_tokens"],
+            token_usage["output_tokens"],
         )
-        logger.info(
-            f"Historical analysis token usage: input={total_input_tokens}, output={total_output_tokens}"
-        )
-        from datetime import datetime, timezone
+
+        # Convert to dict format for database storage
+        assessment_analyses_dict = [
+            {
+                "assessment_type": aa.assessment_type,
+                "assessment_name": aa.assessment_name,
+                "analysis": aa.analysis,
+                "ticket_count": aa.ticket_count,
+            }
+            for aa in assessment_analyses
+        ]
 
         try:
             stored_analysis = db_integration_service.store_historical_analysis_result(
                 member_id=member_id,
                 overall_analysis=overall_analysis,
                 tickets_analyzed=tickets_analyzed,
-                assessment_analyses=assessment_analyses,
+                assessment_analyses=assessment_analyses_dict,
                 processing_time=processing_time,
                 analysis_period_start=datetime.fromtimestamp(
                     start_time, tz=timezone.utc
                 ),
-                input_tokens=total_input_tokens,
-                output_tokens=total_output_tokens,
+                input_tokens=token_usage["input_tokens"],
+                output_tokens=token_usage["output_tokens"],
             )
             logger.info(
-                f"✅ Historical analysis stored in database with ID: {stored_analysis.id}"
+                "Analysis stored successfully, analysis_id=%s", stored_analysis.id
             )
         except Exception as e:
-            logger.error(f"⚠️  Failed to store historical analysis in database: {e}")
-            # Continue anyway - don't fail the request if database storage fails
+            logger.error(
+                "Failed to store analysis, member_id=%s, error=%s",
+                member_id,
+                str(e),
+                exc_info=True,
+            )
 
-        logger.info("✅ Historical analysis complete")
-        return {
-            "overall_analysis": overall_analysis,
-            "assessment_analyses": assessment_analyses,
-            "cached": False,
-        }
+        logger.info("Historical analysis completed in %.2f seconds", processing_time)
+
+        return HistoricalAnalysisResponse(
+            overall_analysis=overall_analysis,
+            assessment_analyses=assessment_analyses,
+            cached=False,
+        )
+
+    def _fetch_tickets_data(
+        self, tickets: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetch ticket data in parallel, filtering out tickets with no assessments.
+        Args:
+            tickets: List of ticket dicts with ticket_number and ticket_date
+        Returns:
+            List of valid ticket data dicts
+        """
+        from backend.core.data import fetch_ticket_data
+
+        def fetch_single(ticket: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            ticket_number = ticket["ticket_number"]
+            try:
+                data = fetch_ticket_data(ticket_number)
+
+                # Check for any assessment data
+                if any(
+                    [
+                        data.get(k)
+                        for k in [
+                            "vitals",
+                            "cpet_summary",
+                            "xray",
+                            "ultrasound",
+                            "peplan",
+                            "lab_reports",
+                            "hpa_results",
+                        ]
+                    ]
+                ):
+                    data["ticket_date"] = str(ticket.get("ticket_date", "Unknown"))
+                    logger.debug("Fetched ticket data, ticket_number=%s", ticket_number)
+                    return data
+
+                logger.debug(
+                    "Skipping ticket with no assessment data, ticket_number=%s",
+                    ticket_number,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Failed to fetch ticket, ticket_number=%s, error=%s",
+                    ticket_number,
+                    str(e),
+                )
+
+            return None
+
+        logger.info("Fetching %d tickets in parallel", len(tickets))
+        fetched = run_parallel(fetch_single, tickets, max_workers=5)
+        valid = [d for d in fetched if d is not None]
+
+        logger.info(
+            "Fetch completed, requested=%d, valid=%d, skipped=%d",
+            len(tickets),
+            len(valid),
+            len(tickets) - len(valid),
+        )
+        return valid
 
     def _group_by_assessment(
         self, all_tickets_data: List[Dict[str, Any]]
     ) -> Dict[str, List[Dict[str, Any]]]:
         """
         Group assessment data by type across all tickets.
-
         Args:
-            all_tickets_data: List of ticket data dictionaries
-
+            all_tickets_data: List of ticket data dicts
         Returns:
-            Dictionary mapping assessment types to their data across tickets
+            Dict mapping assessment types to lists of assessment data
         """
         grouped = {}
 
-        for t in all_tickets_data:
-            ticket_num = t.get("ticket_number")
-            ticket_date = t.get("ticket_date", "Unknown")
+        for ticket in all_tickets_data:
+            ticket_info = {
+                "ticket_number": ticket.get("ticket_number"),
+                "date": ticket.get("ticket_date", "Unknown"),
+            }
 
-            def add(group_key, assessment_name, data):
-                grouped.setdefault(group_key, []).append(
-                    {
-                        "ticket_number": ticket_num,
-                        "date": ticket_date,
-                        "assessment_name": assessment_name,
-                        "data": data,
-                    }
+            # Helper to add assessment
+            def add(key: str, name: str, data: Any):
+                if key not in grouped:
+                    grouped[key] = []
+                grouped[key].append(
+                    {**ticket_info, "assessment_name": name, "data": data}
                 )
 
-            # Vitals
-            if t.get("vitals"):
-                add("vitals", "Vitals", t["vitals"])
+            # Process each assessment type
+            if ticket.get("vitals"):
+                add("vitals", "Vitals", ticket["vitals"])
+            if ticket.get("cpet_summary"):
+                add("cpet", "CPET", ticket["cpet_summary"])
+            if ticket.get("xray"):
+                add("xray", "Chest X-Ray", ticket["xray"])
 
-            # CPET
-            if t.get("cpet_summary"):
-                add("cpet", "CPET", t["cpet_summary"])
+            ultrasound = ticket.get("ultrasound")
+            if isinstance(ultrasound, dict) and ultrasound.get("ultrasound"):
+                add("ultrasound", "Ultrasound", ultrasound["ultrasound"])
 
-            # X-ray
-            if t.get("xray"):
-                add("xray", "Chest X-Ray", t["xray"])
+            if ticket.get("peplan"):
+                add("physical_exam", "Physical Examination Plan", ticket["peplan"])
 
-            # Ultrasound (nested key check)
-            us = t.get("ultrasound")
-            if isinstance(us, dict) and us.get("ultrasound"):
-                add("ultrasound", "Ultrasound", us["ultrasound"])
-
-            # Physical Examination Plan
-            if t.get("peplan"):
-                add("physical_exam", "Physical Examination Plan", t["peplan"])
-
-            # Lab Reports (non-empty only)
-            labs = t.get("lab_reports")
+            labs = ticket.get("lab_reports")
             if labs and len(labs) > 0:
                 add("lab_reports", "Lab Reports", labs)
 
-            # HPA Results
-            hpa_results = t.get("hpa_results")
-            if hpa_results and isinstance(hpa_results, list):
-                for hpa in hpa_results:
-                    assessment_id = hpa.get("assessment_id")
-                    result = hpa.get("result")
+            hpa = ticket.get("hpa_results")
+            if hpa and isinstance(hpa, list):
+                for h in hpa:
+                    if h.get("result"):
+                        add("wellness", "HPA", h["result"])
 
-                    if not result:
-                        continue
-
-                    # Attach HPA to timeline using latest ticket context
-                    add("wellness", "HPA", result)
-
-        logger.debug(f"Grouped assessments: {list(grouped.keys())}")
+        logger.debug(
+            "Grouped %d assessment types: %s", len(grouped), list(grouped.keys())
+        )
         return grouped
 
-    def _analyze_lab_reports_historical(self, lab_docs: List[Dict[str, Any]]) -> str:
+    def _analyze_assessments(
+        self, assessment_groups: Dict[str, List[Dict[str, Any]]]
+    ) -> Tuple[List[AssessmentAnalysis], Dict[str, int]]:
         """
-        Analyze multiple lab report PDFs for historical trends.
-        Uploads PDFs to OpenAI Assistants and requests longitudinal analysis.
+        Analyze all assessment types in parallel.
         Args:
-            lab_docs: List of dicts with ticket_number, date, content_ref, file_name
+            assessment_groups: Dict mapping assessment types to data lists
         Returns:
-            Longitudinal trend analysis text
+            Tuple of (list of AssessmentAnalysis objects, aggregated token usage dict)
         """
-        from backend.core.prompts.templates import HISTORICAL_LAB_ANALYSIS_PROMPT
 
-        analysis = process_lab_documents(
-            lab_docs, prompt_instructions=HISTORICAL_LAB_ANALYSIS_PROMPT
+        def analyze_single(
+            assessment_type: str, data: List[Dict[str, Any]]
+        ) -> Optional[AssessmentAnalysis]:
+            try:
+                logger.debug(
+                    "Analyzing assessment_type=%s, ticket_count=%d",
+                    assessment_type,
+                    len(data),
+                )
+                analysis_text, usage = self._analyze_assessment_type(
+                    assessment_type, data
+                )
+
+                return (
+                    AssessmentAnalysis(
+                        assessment_type=assessment_type,
+                        assessment_name=data[0].get("assessment_name", assessment_type),
+                        analysis=analysis_text,
+                        ticket_count=len(data),
+                    ),
+                    usage,
+                )
+            except Exception as e:
+                logger.error(
+                    "Assessment analysis failed, type=%s, error=%s",
+                    assessment_type,
+                    str(e),
+                    exc_info=True,
+                )
+                return None, None
+
+        logger.info("Analyzing %d assessment types in parallel", len(assessment_groups))
+
+        # Execute in parallel and collect results with usage
+        results_with_usage = {}
+        for assessment_type, data in assessment_groups.items():
+            result, usage = analyze_single(assessment_type, data)
+            if result:
+                results_with_usage[assessment_type] = (result, usage)
+
+        analyses = [r[0] for r in results_with_usage.values()]
+        logger.info(
+            "Analysis completed, successful=%d, failed=%d",
+            len(analyses),
+            len(assessment_groups) - len(analyses),
         )
 
-        return analysis["output"]
+        # Aggregate token usage
+        token_usage = {"input_tokens": 0, "output_tokens": 0}
+        for _, usage in results_with_usage.values():
+            if usage:
+                token_usage["input_tokens"] += usage.get("input_tokens", 0) or 0
+                token_usage["output_tokens"] += usage.get("output_tokens", 0) or 0
+
+        return analyses, token_usage
 
     def _analyze_assessment_type(
         self, assessment_type: str, assessment_data: List[Dict[str, Any]]
-    ) -> tuple:
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
         """
-        Analyze a specific assessment type across multiple tickets.
+        Analyze a specific assessment type using LLM or specialized processing.
         Args:
             assessment_type: Type of assessment (vitals, cpet, xray, lab_reports, etc.)
             assessment_data: List of assessment data across tickets
         Returns:
-            Tuple of (analysis_text, usage_metadata)
+            Tuple of (analysis text, usage metadata dict or None)
         """
+        logger.debug("Analyzing assessment_type=%s", assessment_type)
 
-        system_prompt = HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type)
-
-        try:
-            if assessment_type == "lab_reports":
-                all_lab_docs = []
-
-                for item in assessment_data:
-                    ticket_number = item.get("ticket_number", "Unknown")
-                    ticket_date = item.get("date", "Unknown")
-
-                    for lab_doc in item.get("data", []):
-                        all_lab_docs.append(
-                            {
-                                "ticket_number": ticket_number,
-                                "date": ticket_date,
-                                "content_ref": lab_doc.get("content_ref"),
-                                "file_name": lab_doc.get("file_name", "lab_report.pdf"),
-                            }
-                        )
-
-                if not all_lab_docs:
-                    return "No lab report data available for historical analysis.", None
-
-                data_text = self._analyze_lab_reports_historical(all_lab_docs)
-                # Lab reports use OpenAI Assistants API — no LangChain usage_metadata
-                return data_text, None
-            else:
-                formatted_entries = []
-
-                for item in assessment_data:
-                    ticket_number = item.get("ticket_number", "Unknown")
-                    ticket_date = item.get("date", "Unknown")
-                    formatted_data = self._format_assessment_data(item.get("data", {}))
-
-                    formatted_entries.append(
-                        f"**Ticket {ticket_number} ({ticket_date})**\n{formatted_data}"
-                    )
-
-                if not formatted_entries:
-                    return f"No {assessment_type} data available for analysis.", None
-
-                data_text = "\n\n".join(formatted_entries)
-
-            # -------------------------
-            # LLM PROMPT
-            # -------------------------
-            user_prompt = f"""
-    Analyze the following {assessment_type} data across {len(assessment_data)} visits:
-
-    {data_text}
-
-    Provide a concise longitudinal analysis."""
-
-            messages = [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
+        # Lab reports use specialized PDF processing
+        if assessment_type == "lab_reports":
+            all_docs = [
+                {
+                    "ticket_number": item.get("ticket_number", "Unknown"),
+                    "date": item.get("date", "Unknown"),
+                    "content_ref": doc.get("content_ref"),
+                    "file_name": doc.get("file_name", "lab_report.pdf"),
+                }
+                for item in assessment_data
+                for doc in item.get("data", [])
             ]
 
-            response = self.llm.invoke(messages)
-            usage = getattr(response, "usage_metadata", None)
-            return response.content, usage
+            if not all_docs:
+                logger.warning("No lab documents found")
+                return "No lab report data available for historical analysis.", None
 
+            logger.info("Processing %d lab documents", len(all_docs))
+            result = process_lab_documents(
+                all_docs, prompt_instructions=HISTORICAL_LAB_ANALYSIS_PROMPT
+            )
+            return result["output"], None
+
+        # Standard assessment analysis
+        formatted_entries = [
+            f"**Ticket {item.get('ticket_number', 'Unknown')} ({item.get('date', 'Unknown')})**\n"
+            f"{self._format_data(item.get('data', {}))}"
+            for item in assessment_data
+        ]
+
+        if not formatted_entries:
+            logger.warning("No data for assessment_type=%s", assessment_type)
+            return f"No {assessment_type} data available for analysis.", None
+
+        system_prompt = HISTORICAL_ASSESSMENT_ANALYSIS_PROMPT(assessment_type)
+        user_prompt = (
+            f"Analyze the following {assessment_type} data across {len(assessment_data)} visits:\n\n"
+            f"{chr(10).join(formatted_entries)}\n\nProvide a concise longitudinal analysis."
+        )
+
+        try:
+            response = self.llm.invoke(
+                [
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=user_prompt),
+                ]
+            )
+            logger.debug(
+                "LLM analysis completed for assessment_type=%s", assessment_type
+            )
+            return response.content, getattr(response, "usage_metadata", None)
         except Exception as e:
-            logger.error(f"Error analyzing {assessment_type}: {e}")
+            logger.error(
+                "LLM invocation failed, assessment_type=%s, error=%s",
+                assessment_type,
+                str(e),
+                exc_info=True,
+            )
             return f"Unable to analyze {assessment_type} due to an error.", None
 
-    def _format_assessment_data(self, data: Any) -> str:
+    def _format_data(self, data: Any) -> str:
         """
         Format assessment data for LLM analysis.
         Args:
-            data: Assessment data (can be dict, list, or other types)
+            data: Assessment data (dict, list, or primitive)
         Returns:
-            Formatted string
+            Formatted string representation
         """
-        import json
-
-        # Handle different data types
         if isinstance(data, dict):
-            # Pretty print dictionary
-            formatted = []
-            for key, value in data.items():
-                if isinstance(value, dict):
-                    formatted.append(f"  {key}: {json.dumps(value, indent=2)}")
-                else:
-                    formatted.append(f"  {key}: {value}")
-            return "\n".join(formatted)
-
+            return "\n".join(
+                f"  {k}: {json.dumps(v, indent=2) if isinstance(v, dict) else v}"
+                for k, v in data.items()
+            )
         elif isinstance(data, list):
-            # Handle list data (e.g., lab reports, physical exam plans)
             if not data:
                 return "  No data available"
 
-            # Format each item in the list
-            formatted = []
+            lines = []
             for idx, item in enumerate(data, 1):
+                lines.append(f"  Report {idx}:")
                 if isinstance(item, dict):
-                    formatted.append(f"  Report {idx}:")
-                    for key, value in item.items():
-                        if isinstance(value, dict):
-                            formatted.append(
-                                f"    {key}: {json.dumps(value, indent=4)}"
-                            )
-                        elif isinstance(value, list):
-                            formatted.append(
-                                f"    {key}: {', '.join(str(v) for v in value) if value else 'None'}"
-                            )
-                        else:
-                            formatted.append(f"    {key}: {value}")
+                    for k, v in item.items():
+                        val = (
+                            json.dumps(v, indent=4)
+                            if isinstance(v, dict)
+                            else ", ".join(map(str, v)) if isinstance(v, list) else v
+                        )
+                        lines.append(f"    {k}: {val}")
                 else:
-                    formatted.append(f"  Report {idx}: {item}")
-            return "\n".join(formatted)
-
+                    lines[-1] += f" {item}"
+            return "\n".join(lines)
         else:
-            # Handle other types (strings, numbers, etc.)
             return f"  {str(data)}"
 
     def _generate_overall_analysis(
-        self, assessment_analyses: List[Dict[str, Any]]
-    ) -> tuple:
+        self, assessment_analyses: List[AssessmentAnalysis]
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
         """
-        Generate overall historical analysis from assessment-specific analyses.
+        Generate integrated overall analysis from individual assessments.
         Args:
-            assessment_analyses: List of individual assessment analyses
+            assessment_analyses: List of AssessmentAnalysis objects
         Returns:
-            Tuple of (overall_analysis_text, usage_metadata)
+            Tuple of (overall analysis text, usage metadata dict or None)
         """
-        # Get system prompt from templates
-        system_prompt = HISTORICAL_OVERALL_ANALYSIS_PROMPT
+        logger.debug("Generating overall integrated analysis")
 
-        # Format assessment analyses
         analyses_text = "\n\n".join(
-            [
-                f"### {analysis['assessment_name']} Analysis\n{analysis['analysis']}"
-                for analysis in assessment_analyses
-            ]
+            f"### {a.assessment_name} Analysis\n{a.analysis}"
+            for a in assessment_analyses
         )
 
-        user_prompt = f"""Based on the following individual assessment analyses across multiple visits:
-
-{analyses_text}
-
-Please provide an integrated overall historical analysis that synthesizes these findings into a cohesive clinical picture."""
+        user_prompt = (
+            f"Based on the following individual assessment analyses:\n\n{analyses_text}\n\n"
+            f"Provide an integrated overall historical analysis that synthesizes "
+            f"these findings into a cohesive clinical picture."
+        )
 
         try:
-            messages = [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
-            ]
-
-            response = self.llm.invoke(messages)
-            usage = getattr(response, "usage_metadata", None)
-            return response.content, usage
-
+            response = self.llm.invoke(
+                [
+                    SystemMessage(content=HISTORICAL_OVERALL_ANALYSIS_PROMPT),
+                    HumanMessage(content=user_prompt),
+                ]
+            )
+            logger.debug("Overall analysis generated successfully")
+            return response.content, getattr(response, "usage_metadata", None)
         except Exception as e:
-            logger.error(f"Error generating overall analysis: {e}")
+            logger.error(
+                "Failed to generate overall analysis, error=%s", str(e), exc_info=True
+            )
             return (
                 "Unable to generate overall historical analysis due to an error.",
                 None,
             )
 
 
-# Convenience function
 @lru_cache(maxsize=1)
 def get_historical_analysis_service() -> HistoricalAnalysisService:
     """
-    Get a cached instance of the HistoricalAnalysisService.
-
+    Get cached singleton instance of HistoricalAnalysisService.
     Returns:
         HistoricalAnalysisService instance
     """

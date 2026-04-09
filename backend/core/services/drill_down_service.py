@@ -2,106 +2,39 @@
 
 import logging
 import re
-from dataclasses import asdict, dataclass
 from functools import lru_cache
-from typing import Any
+from typing import Optional, Set
 
+from backend.api.schema import (
+    DrillDownItem,
+    FullAnalysisResponse,
+    GroupedDrillDownResponse,
+    SectionResponse,
+    SourceGroupResponse,
+)
+from backend.core.constants import (
+    MAX_SECTIONS_PER_SOURCE,
+    MAX_SOURCES_DEFAULT,
+    get_anchor_texts,
+    get_assessment_priority,
+)
 from backend.core.database.repositories import ExpertWorkerAnalysisRepository
 
 logger = logging.getLogger(__name__)
 
-# Maps assessment_name (lowercase substring match) → anchor texts in the summary.
-# If an assessment_name doesn't match any key, the assessment_name itself is used.
-ANCHOR_OVERRIDES: dict[str, list[str]] = {
-    # Labs
-    "lab reports": [
-        "LDL Cholesterol",
-        "HDL Cholesterol",
-        "Triglycerides",
-        "Total Cholesterol",
-        "TSH",
-        "Uric Acid",
-        "Hemoglobin A1c",
-        "C-Reactive Protein",
-        "Glucose",
-        "Fasting Glucose",
-        "A1c",
-    ],
-    # Physical / Imaging
-    "vitals": [
-        "Blood Pressure",
-        "BP",
-        "Heart Rate",
-        "BMI",
-    ],
-    "physical_examination_plan": [
-        "Abdomen",
-        "Cardiac",
-        "Lungs",
-        "HEENT",
-        "Neck",
-        "Neuro",
-        "Skin",
-        "Extremities",
-        "Back",
-        "Physical Examination",
-    ],
-    "chest_xray": [
-        "Chest X-Ray",
-        "X-Ray",
-        "Chest",
-    ],
-    "ultrasound": [
-        "Ultrasound",
-        "Thyroid Nodule",
-        "Thyroid Cyst",
-    ],
-    # Wellness / Behavioral
-    "sleep quality": ["Sleep"],
-    "stress presence": ["Stress"],
-    "anxiety severity": ["Anxiety"],
-    "alcohol consumption": ["Alcohol"],
-    "happiness levels": ["Happiness"],
-    "quality of life": ["Quality of Life"],
-    "social support": ["Social Support"],
-}
-
-# Priority ordering by assessment_name — labs/vitals first, behavioral last
-SOURCE_PRIORITY: dict[str, int] = {
-    "lab reports": 1,
-    "vitals": 2,
-    "physical_examination_plan": 3,
-    "chest_xray": 4,
-    "ultrasound": 5,
-    "sleep quality": 6,
-    "stress presence": 7,
-    "anxiety severity": 8,
-    "alcohol consumption": 9,
-    "happiness levels": 10,
-    "quality of life": 11,
-    "social support": 12,
-}
-
-MAX_SOURCES_DEFAULT = 3
-
 
 @lru_cache(maxsize=1)
 def _get_repo() -> ExpertWorkerAnalysisRepository:
+    """Get cached repository instance."""
     return ExpertWorkerAnalysisRepository()
 
 
-@dataclass
-class AnalysisSection:
-    heading: str
-    content: str
-    level: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+def format_assessment_name(name: str) -> str:
+    return name.replace("_", " ").title()
 
 
-def _parse_sections(analysis_text: str) -> list[AnalysisSection]:
-    """Split analysis markdown into sections by headings."""
+def _parse_sections(analysis_text: str) -> list[SectionResponse]:
+    """Split analysis markdown into structured sections by headings."""
     heading_pattern = re.compile(
         r"^(?:" r"(#{1,6})\s+(.+)" r"|" r"\*\*([^*]+?)(?::)?\*\*\s*$" r")",
         re.MULTILINE,
@@ -111,12 +44,13 @@ def _parse_sections(analysis_text: str) -> list[AnalysisSection]:
 
     if not matches:
         return [
-            AnalysisSection(
+            SectionResponse(
                 heading="Full Analysis", content=analysis_text.strip(), level=1
             )
         ]
 
-    sections: list[AnalysisSection] = []
+    sections: list[SectionResponse] = []
+
     for i, match in enumerate(matches):
         if match.group(1):
             level = len(match.group(1))
@@ -133,77 +67,89 @@ def _parse_sections(analysis_text: str) -> list[AnalysisSection]:
 
         if content:
             sections.append(
-                AnalysisSection(heading=heading, content=content, level=level)
+                SectionResponse(heading=heading, content=content, level=level)
             )
 
     return sections
 
 
 def _find_relevant_sections(
-    sections: list[AnalysisSection], anchor_text: str
-) -> list[AnalysisSection]:
+    sections: list[SectionResponse],
+    anchor_text: str,
+    max_sections: int = MAX_SECTIONS_PER_SOURCE,
+) -> list[SectionResponse]:
     """Find sections whose heading or content mentions the anchor text."""
     anchor_lower = anchor_text.lower()
+
     matched = [
         s for s in sections if anchor_lower in (s.heading + " " + s.content).lower()
     ]
-    return matched if matched else sections
 
+    if not matched:
+        return sections[:max_sections]
 
-@dataclass
-class DrillDownSource:
-    id: int
-    assessment_name: str
-    category: str  # worker_type (parallel_batch for all your cases)
-    assessment_type: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class DrillDownItem:
-    anchor_text: str
-    sources: list[DrillDownSource]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "anchor_text": self.anchor_text,
-            "sources": [s.to_dict() for s in self.sources],
-        }
-
-
-def _find_anchors_for_analysis(analysis) -> list[str]:
-    """Determine which anchor texts map to this analysis."""
-    name_lower = analysis.assessment_name.lower()
-    for pattern, anchors in ANCHOR_OVERRIDES.items():
-        if pattern in name_lower:
-            return anchors
-    return [analysis.assessment_name]
-
-
-def _source_sort_key(source: DrillDownSource) -> int:
-    """Sort sources by priority using assessment_name."""
-    return SOURCE_PRIORITY.get(source.assessment_name.lower(), 99)
+    return matched[:max_sections]
 
 
 def _fetch_analyses(
     member_id: str,
     ticket_number: int,
-    summary_id: int | None = None,
+    summary_id: Optional[int] = None,
 ):
     """Fetch analyses using existing repository methods."""
     repo = _get_repo()
+
     if summary_id:
-        return repo.get_by_summary(summary_id)
-    return repo.get_by_member_ticket(member_id, ticket_number)
+        analyses = repo.get_by_summary(summary_id)
+        logger.debug("Fetched %d analyses for summary_id=%s", len(analyses), summary_id)
+    else:
+        analyses = repo.get_by_member_ticket(member_id, ticket_number)
+        logger.debug(
+            "Fetched %d analyses for member=%s ticket=%s",
+            len(analyses),
+            member_id,
+            ticket_number,
+        )
+
+    return analyses
+
+
+def _find_matching_anchors(text: str, available_anchors: list[str]) -> Set[str]:
+    """
+    Find anchors that match as whole words/phrases in text.
+    Prioritizes longest matches to prevent partial matching.
+    """
+    text_lower = text.lower()
+    matched_anchors = set()
+    matched_positions = set()  # Track character positions already matched
+
+    # Sort by length (longest first) to match complete phrases before substrings
+    sorted_anchors = sorted(available_anchors, key=len, reverse=True)
+
+    for anchor in sorted_anchors:
+        anchor_lower = anchor.lower()
+
+        # Use word boundary matching
+        pattern = r"\b" + re.escape(anchor_lower) + r"\b"
+
+        for match in re.finditer(pattern, text_lower):
+            start, end = match.span()
+
+            # Check if this position overlaps with an already matched (longer) phrase
+            if not any(pos in matched_positions for pos in range(start, end)):
+                matched_anchors.add(anchor)
+                # Mark these positions as used
+                matched_positions.update(range(start, end))
+                break  # Found this anchor, move to next
+
+    return matched_anchors
 
 
 def build_drill_downs(
     summary_text: str,
     member_id: str,
     ticket_number: int,
-    summary_id: int | None = None,
+    summary_id: Optional[int] = None,
 ) -> list[DrillDownItem]:
     """
     Scan the summary for terms that have stored analyses.
@@ -219,38 +165,66 @@ def build_drill_downs(
         )
         return []
 
-    summary_lower = summary_text.lower()
-    anchor_sources: dict[str, list[DrillDownSource]] = {}
+    # Collect all possible anchors from all analyses
+    all_possible_anchors = []
+    anchor_to_analyses = {}  # Map anchor -> list of analyses
 
     for analysis in analyses:
-        anchors = _find_anchors_for_analysis(analysis)
-        analysis_lower = analysis.analysis_text.lower()
+        anchors = get_anchor_texts(analysis.assessment_name)
 
         for anchor in anchors:
-            # Anchor must exist in both summary and analysis text
-            if anchor.lower() not in summary_lower:
-                continue
-            if anchor.lower() not in analysis_lower:
+            all_possible_anchors.append(anchor)
+
+            if anchor not in anchor_to_analyses:
+                anchor_to_analyses[anchor] = []
+            anchor_to_analyses[anchor].append(analysis)
+
+    # Find which anchors actually appear in summary (longest match first)
+    matched_in_summary = _find_matching_anchors(summary_text, all_possible_anchors)
+
+    if not matched_in_summary:
+        logger.info(
+            "No anchors matched in summary for member=%s ticket=%s",
+            member_id,
+            ticket_number,
+        )
+        return []
+
+    # Build drill-down items for matched anchors
+    anchor_sources: dict[str, list[dict]] = {}
+
+    for anchor in matched_in_summary:
+        for analysis in anchor_to_analyses[anchor]:
+            # Verify anchor also appears in the analysis text
+            if not _find_matching_anchors(analysis.analysis_text, [anchor]):
                 continue
 
-            source = DrillDownSource(
-                id=analysis.id,
-                assessment_name=analysis.assessment_name,
-                category=analysis.worker_type,
-                assessment_type=analysis.assessment_type,
-            )
+            source_data = {
+                "id": analysis.id,
+                "assessment_name": analysis.assessment_name,
+                "category": analysis.worker_type,
+                "assessment_type": analysis.assessment_type,
+            }
 
             if anchor not in anchor_sources:
                 anchor_sources[anchor] = []
 
-            existing_ids = {s.id for s in anchor_sources[anchor]}
-            if source.id not in existing_ids:
-                anchor_sources[anchor].append(source)
+            existing_ids = {s["id"] for s in anchor_sources[anchor]}
+            if source_data["id"] not in existing_ids:
+                anchor_sources[anchor].append(source_data)
 
     drill_downs: list[DrillDownItem] = []
-    for anchor_text, sources in anchor_sources.items():
-        sources.sort(key=_source_sort_key)
-        drill_downs.append(DrillDownItem(anchor_text=anchor_text, sources=sources))
+
+    for anchor_text, sources_data in anchor_sources.items():
+        sources_data.sort(key=lambda s: get_assessment_priority(s["assessment_name"]))
+
+        drill_downs.append(
+            DrillDownItem(
+                category=anchor_text,
+                content=f"Drill-down available for {len(sources_data)} source(s)",
+                confidence=None,
+            )
+        )
 
     logger.info(
         "Built %d drill-down anchors from %d analyses for member=%s ticket=%s",
@@ -266,59 +240,64 @@ def get_grouped_drill_down(
     anchor_text: str,
     member_id: str,
     ticket_number: int,
-    summary_id: int | None = None,
+    summary_id: Optional[int] = None,
     max_sources: int = MAX_SOURCES_DEFAULT,
-) -> dict[str, Any] | None:
-    """
-    Fetch all analyses for a member+ticket, filter sections by anchor_text,
-    group by source.
-    """
+) -> Optional[GroupedDrillDownResponse]:
+    """Fetch all analyses for a member+ticket, filter sections by anchor_text."""
     analyses = _fetch_analyses(member_id, ticket_number, summary_id)
 
     if not analyses:
+        logger.warning(
+            "No analyses found for member=%s ticket=%s", member_id, ticket_number
+        )
         return None
 
-    anchor_lower = anchor_text.lower()
-    groups: list[dict[str, Any]] = []
+    groups: list[SourceGroupResponse] = []
 
     for analysis in analyses:
-        if anchor_lower not in analysis.analysis_text.lower():
+        # Use whole-word matching instead of substring
+        if not _find_matching_anchors(analysis.analysis_text, [anchor_text]):
             continue
 
         all_sections = _parse_sections(analysis.analysis_text)
         focused = _find_relevant_sections(all_sections, anchor_text)
 
         groups.append(
-            {
-                "source_id": analysis.id,
-                "source_name": analysis.assessment_name,
-                "source_category": analysis.worker_type,
-                "assessment_type": analysis.assessment_type,
-                "focused_sections": [s.to_dict() for s in focused],
-                "total_sections": len(all_sections),
-                "shown_sections": len(focused),
-            }
+            SourceGroupResponse(
+                source_id=analysis.id,
+                source_name=format_assessment_name(analysis.assessment_name),
+                source_category=analysis.worker_type,
+                assessment_type=analysis.assessment_type,
+                focused_sections=focused,
+                total_sections=len(all_sections),
+                shown_sections=len(focused),
+            )
         )
 
     if not groups:
+        logger.info(
+            "No groups found for anchor='%s' member=%s ticket=%s",
+            anchor_text,
+            member_id,
+            ticket_number,
+        )
         return None
 
-    # Sort by assessment_name priority, not worker_type
-    groups.sort(key=lambda g: SOURCE_PRIORITY.get(g["source_name"].lower(), 99))
+    groups.sort(key=lambda g: get_assessment_priority(g.source_name))
 
     total_sources = len(groups)
-    truncated = groups[:max_sources]
+    truncated_groups = groups[:max_sources]
 
-    return {
-        "anchor_text": anchor_text,
-        "groups": truncated,
-        "total_sources": total_sources,
-        "shown_sources": len(truncated),
-        "remaining_sources": total_sources - len(truncated),
-    }
+    return GroupedDrillDownResponse(
+        anchor_text=anchor_text,
+        groups=truncated_groups,
+        total_sources=total_sources,
+        shown_sources=len(truncated_groups),
+        remaining_sources=total_sources - len(truncated_groups),
+    )
 
 
-def get_full_analysis(analysis_id: int) -> dict[str, Any] | None:
+def get_full_analysis(analysis_id: int) -> Optional[FullAnalysisResponse]:
     """Fetch ALL sections of a single analysis."""
     repo = _get_repo()
     analysis = repo.get_by_id(analysis_id)
@@ -329,14 +308,12 @@ def get_full_analysis(analysis_id: int) -> dict[str, Any] | None:
 
     all_sections = _parse_sections(analysis.analysis_text)
 
-    return {
-        "source_id": analysis.id,
-        "source_name": analysis.assessment_name,
-        "source_category": analysis.worker_type,
-        "assessment_type": analysis.assessment_type,
-        "sections": [s.to_dict() for s in all_sections],
-        "total_sections": len(all_sections),
-        "created_at": (
-            analysis.created_at.isoformat() if analysis.created_at else None
-        ),
-    }
+    return FullAnalysisResponse(
+        source_id=analysis.id,
+        source_name=format_assessment_name(analysis.assessment_name),
+        source_category=analysis.worker_type,
+        assessment_type=analysis.assessment_type,
+        sections=all_sections,
+        total_sections=len(all_sections),
+        created_at=(analysis.created_at.isoformat() if analysis.created_at else None),
+    )

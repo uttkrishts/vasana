@@ -4,7 +4,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 
-from backend.api.schemas import JobResponse, JobStatusResponse, UserSummaryRequest
+from backend.api.schema.job import JobResponse, JobStatusResponse
+from backend.api.schema.summary import UserSummaryRequest
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ async def get_job_status_endpoint(job_id: str) -> JobStatusResponse:
         from backend.core.job_queue import get_job_status
 
         status = get_job_status(job_id)
-
+        result = status.get("result")
         return JobStatusResponse(
             job_id=status.get("job_id", job_id),
             status=status.get("status", "unknown"),
@@ -88,7 +89,7 @@ async def get_job_status_endpoint(job_id: str) -> JobStatusResponse:
             created_at=status.get("created_at"),
             started_at=status.get("started_at"),
             ended_at=status.get("ended_at"),
-            result=status.get("result"),
+            result=result.model_dump() if hasattr(result, "model_dump") else result,
             error=status.get("error"),
         )
     except Exception as e:
