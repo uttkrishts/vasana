@@ -1,7 +1,5 @@
 """Supervisor agent for orchestrating the multi-agent system."""
 
-from typing import Any
-
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import create_react_agent
 
@@ -49,7 +47,8 @@ def build_supervisor(
         wellness_tool = create_worker_tool("wellness")
         behavior_tool = create_worker_tool("behavior")
         physical_tool = create_worker_tool("physical")
-        lab_report_tool = create_lab_report_worker()
+        lab_report_tool = create_worker_tool("labs")
+        # lab_report_tool = create_lab_report_worker()
         plan_tool = create_plan_expert_tool()
         retrieve_tool = create_retrieve_content_tool()
 

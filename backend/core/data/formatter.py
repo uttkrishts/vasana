@@ -5,10 +5,13 @@ Converts raw database data into structured assessment items.
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List
 
+from backend.core.agents.summary_store import SummaryStore, get_summary_store
+from backend.core.agents.workers import extract_single_lab_doc, is_pdf
 from backend.core.data.cpet_matrix import build_cpet_matrix
 
 logger = logging.getLogger(__name__)
@@ -253,22 +256,20 @@ class AssessmentDataFormatter:
     @staticmethod
     def format_documents(documents_data: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        Format lab documents into a structured assessment item.
-
-        Args:
-            documents_data: Raw documents data from database
-
-        Returns:
-            Formatted assessment item
+        Takes documents (with PDF content_refs), extracts text in parallel,
+        and returns a payload with text-based content_refs.
         """
-        if not documents_data or len(documents_data) == 0:
+        if not documents_data:
             return None
 
-        # Filter out documents without content reference (content_ref is the PDF stored in summary_store)
+        # Filter for valid documents that have a content_ref to the PDF
         valid_documents = [
             doc
             for doc in documents_data
-            if doc and doc.get("file_name") and doc.get("content_ref")
+            if doc
+            and doc.get("content_ref")
+            and doc.get("file_name")
+            and is_pdf(doc.get("file_name"))
         ]
 
         if not valid_documents:
@@ -277,24 +278,39 @@ class AssessmentDataFormatter:
             )
             return None
 
-        # Ensure only metadata is passed (no binary content)
-        # This prevents binary PDF content from being passed through tool messages
-        clean_documents = [
-            {
-                "file_name": doc.get("file_name"),
-                "content_ref": doc.get("content_ref"),
-                "content_type": doc.get("content_type", "application/pdf"),
-                "file_path": doc.get("file_path"),
-            }
-            for doc in valid_documents
-        ]
+        store = get_summary_store()
+        extracted_docs = []
 
-        logger.info(f"  ✓ Accepted {len(clean_documents)} valid lab documents")
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            futures = [
+                executor.submit(extract_single_lab_doc, doc) for doc in valid_documents
+            ]
+
+            for future in as_completed(futures):
+                res = future.result()
+                if res:
+                    extracted_docs.append(res)
+
+        if not extracted_docs:
+            return None
+
+        # 🔥 Combine all extracted text
+        combined_texts = []
+
+        for doc in extracted_docs:
+            text = store.resolve(doc["content_ref"])
+            if text:
+                combined_texts.append(f"--- {doc['file_name']} ---\n{text}")
+
+        final_text = "\n\n".join(combined_texts)
+
+        # 🔥 Store ONE reference
+        final_ref = store.store(final_text, prefix="lab_combined")
 
         return {
-            "assessment_type": "labs",
+            "assessment_type": "lab",  # ✅ FIXED (not "labs")
             "assessment_name": "Lab Reports",
-            "payload": clean_documents,  # Only clean metadata, no binary content
+            "payload": final_ref,  # ✅ SINGLE REF
         }
 
     @staticmethod
@@ -396,7 +412,10 @@ class AssessmentDataFormatter:
             try:
                 formatted = formatter_func()
                 if formatted:
-                    assessment_items.append(formatted)
+                    if isinstance(formatted, list):
+                        assessment_items.extend(formatted)
+                    else:
+                        assessment_items.append(formatted)
                     logger.info(f"  ✓ Formatted {name}")
                 else:
                     logger.warning(f"  ⚠ No data for {name}")
